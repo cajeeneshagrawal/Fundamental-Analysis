@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+import html
 import json
+import re
 import uuid
-from datetime import datetime
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
 import plotly.express as px
+import requests
 import streamlit as st
 
 from extractor import extract_all, fetch_company_detail, sync_live_prices
@@ -271,6 +277,170 @@ def _reset_unpledge_cb() -> None:
         st.session_state[k] = None
 
 
+def _reset_news_cb() -> None:
+    st.session_state["news_search"] = ""
+    st.session_state["news_topic"] = "All Market Topics"
+    st.session_state["news_sent"] = "All Sentiment"
+    st.session_state["news_src"] = "All Sources"
+
+
+NEWS_DOMESTIC_FEEDS = [
+    ("ET Markets", "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms"),
+    ("ET Stocks", "https://economictimes.indiatimes.com/markets/stocks/rssfeeds/2146842.cms"),
+    ("LiveMint Markets", "https://www.livemint.com/rss/markets"),
+]
+
+NEWS_INTL_FEEDS = [
+    ("CNBC Markets", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=15839069"),
+    ("CNBC World", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362"),
+    ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_topstories"),
+    ("BBC Business", "https://feeds.bbci.co.uk/news/business/rss.xml"),
+]
+
+_AMBIGUOUS_SYMS = {
+    "ALL", "AND", "ARE", "BANK", "BEST", "BIG", "BUY", "CAN", "COAL", "DATA", "DAY", "DEAL",
+    "FOR", "GLOBAL", "GOLD", "GOOD", "GREEN", "HIGH", "HOME", "INDIA", "INDIAN", "LIFE", "LIVE",
+    "MAX", "NEW", "NOW", "OIL", "ONE", "OUT", "POWER", "RAIL", "RATE", "REAL", "RED", "RISE",
+    "SAFE", "SET", "SHARE", "SILVER", "STAR", "STEEL", "SUN", "TECH", "THE", "TOP", "TV", "YES",
+}
+
+
+def _strip_news_html(raw: str, max_len: int = 235) -> str:
+    txt = html.unescape(raw or "")
+    txt = re.sub(r"<[^>]+>", " ", txt)
+    txt = re.sub(r"\s+", " ", txt).strip()
+    if len(txt) > max_len:
+        cut = txt[:max_len]
+        sp = cut.rfind(" ")
+        if sp > max_len - 45:
+            cut = cut[:sp]
+        txt = cut.rstrip(" ,;:") + "..."
+    return txt
+
+
+def _classify_news_topic(text: str, region: str) -> str:
+    t = text.lower()
+    if re.search(r"nifty|sensex|s&p 500|nasdaq|dow jones|wall street|ftse|nikkei|gift nifty|global markets|stock market|market live|stocks to watch", t):
+        return "Indices & Pulse"
+    if re.search(r"q[1-4]|quarter|earnings|profit|revenue|ebitda|dividend|ipo|fii|dii|buyback|result|guidance|outlook|margin", t):
+        return "Earnings & Flows"
+    if re.search(r"\brbi\b|\bfed\b|federal reserve|sebi|tariff|inflation|cpi|gdp|interest rate|yield|bond|central bank|treasury|repo rate|budget|tax|fiscal", t):
+        return "Policy & Macro"
+    if re.search(r"crude|oil|brent|wti|gold|silver|rupee|\binr\b|dollar|forex|copper|metal|opec|commodity", t):
+        return "Commodities & FX"
+    if region == "international":
+        return "Global Business"
+    return "Corporate & Sectors"
+
+
+def _classify_news_sentiment(text: str) -> str:
+    t = text.lower()
+    pos = len(re.findall(r"\b(rally|rallies|surge|surges|soar|soars|jump|jumps|gain|gains|rise|rises|bull|bullish|upgrade|upgrades|beat|beats|record|high|boost|growth|profit|strong|upbeat|buy|outperform)\b", t))
+    neg = len(re.findall(r"\b(fall|falls|drop|drops|plunge|plunges|slump|slumps|crash|tank|tanks|sink|sinks|selloff|sell-off|loss|losses|bear|bearish|downgrade|miss|warn|risk|risks|fear|fears|tariff|war|crisis|pledge|default|fraud|decline|slips|tumbles)\b", t))
+    if pos > neg:
+        return "Bullish"
+    if neg > pos:
+        return "Cautious"
+    return "Neutral"
+
+
+def _fetch_single_feed(source_name: str, url: str, region: str) -> List[Dict[str, Any]]:
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    items: List[Dict[str, Any]] = []
+    try:
+        resp = requests.get(url, headers=headers, timeout=12)
+        resp.raise_for_status()
+        root = ET.fromstring(resp.content)
+        nodes = root.findall(".//item") or root.findall(".//{http://www.w3.org/2005/Atom}entry")
+        for n in nodes[:22]:
+            def _tag(name: str) -> str:
+                el = n.find(name)
+                if el is None:
+                    el = n.find(f"{{http://www.w3.org/2005/Atom}}{name}")
+                if el is None:
+                    return ""
+                txt = "".join(el.itertext())
+                return txt.strip()
+
+            title = _strip_news_html(_tag("title"), 240)
+            link = _tag("link")
+            if not link:
+                lk_el = n.find("{http://www.w3.org/2005/Atom}link")
+                if lk_el is not None:
+                    link = str(lk_el.attrib.get("href") or "").strip()
+            raw_desc = _tag("description") or _tag("summary")
+            summary = _strip_news_html(raw_desc, 230) or title
+            if not title or len(title) < 8:
+                continue
+
+            pub_raw = _tag("pubDate") or _tag("updated") or _tag("published")
+            ts_unix = 0
+            pub_ist = "Latest"
+            if pub_raw:
+                try:
+                    dt = parsedate_to_datetime(pub_raw)
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    dt_ist = dt.astimezone(ist_tz)
+                    ts_unix = int(dt.timestamp())
+                    pub_ist = dt_ist.strftime("%d %b, %H:%M IST")
+                except Exception:
+                    pub_ist = pub_raw[:22]
+
+            combined = f"{title} {summary}"
+            items.append({
+                "title": title,
+                "summary": summary,
+                "link": link or "#",
+                "source": source_name,
+                "region": region,
+                "topic": _classify_news_topic(combined, region),
+                "sentiment": _classify_news_sentiment(combined),
+                "pubIst": pub_ist,
+                "ts": ts_unix,
+            })
+    except Exception:
+        pass
+    return items
+
+
+@st.cache_data(ttl=180, show_spinner=False)
+def fetch_market_news() -> Dict[str, Any]:
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    dom_items: List[Dict[str, Any]] = []
+    intl_items: List[Dict[str, Any]] = []
+    tasks = [("domestic", s, u) for s, u in NEWS_DOMESTIC_FEEDS] + [("international", s, u) for s, u in NEWS_INTL_FEEDS]
+    with ThreadPoolExecutor(max_workers=7) as ex:
+        fut_map = {ex.submit(_fetch_single_feed, s, u, reg): reg for reg, s, u in tasks}
+        for fut in as_completed(fut_map):
+            reg = fut_map[fut]
+            try:
+                res = fut.result()
+                if reg == "domestic":
+                    dom_items.extend(res)
+                else:
+                    intl_items.extend(res)
+            except Exception:
+                pass
+
+    def _dedupe_sort(arr: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        seen = set()
+        out = []
+        for it in sorted(arr, key=lambda x: x["ts"], reverse=True):
+            key = re.sub(r"[^a-z0-9]", "", it["title"].lower())[:55]
+            if key and key not in seen:
+                seen.add(key)
+                out.append(it)
+        return out[:65]
+
+    return {
+        "updatedAt": datetime.now(ist_tz).strftime("%Y-%m-%d %H:%M:%S IST"),
+        "domestic": _dedupe_sort(dom_items),
+        "international": _dedupe_sort(intl_items),
+    }
+
+
 def _init_widget_state() -> None:
     defaults = {
         "k_search": "",
@@ -299,6 +469,10 @@ def _init_widget_state() -> None:
         "unpl_ex": "All (NSE & BSE)",
         "unpl_sec": "All Sectors",
         "unpl_mcap": "All Caps",
+        "news_search": "",
+        "news_topic": "All Market Topics",
+        "news_sent": "All Sentiment",
+        "news_src": "All Sources",
         "a_thr_in": 0.0,
     }
     for k, v in defaults.items():
@@ -442,13 +616,14 @@ def main() -> None:
     trig_cnt = sum(1 for a, ev in alert_evals if a.get("enabled", True) is not False and ev["triggered"])
 
     # Slim single-row top navigation & actions bar (zero bulky upper headers/filters)
-    nav_keys = ["screener", "signals", "fii", "pledge", "unpledge", "deepdive", "alerts"]
+    nav_keys = ["screener", "signals", "fii", "pledge", "unpledge", "news", "deepdive", "alerts"]
     nav_labels = {
         "screener": "📊 Screener",
-        "signals": f"🎯 Signals ({buy_cnt:,} Buy · {sell_cnt:,} Sell)",
+        "signals": f"🎯 Signals ({buy_cnt:,} B · {sell_cnt:,} S)",
         "fii": "🏦 FII / DII",
         "pledge": "🔒 Pledge",
         "unpledge": "🔓 Unpledge",
+        "news": "📰 News",
         "deepdive": "🔍 Deep Dive",
         "alerts": f"🔔 Alerts ({trig_cnt} Hit)" if trig_cnt else f"🔔 Alerts ({len(alerts)})",
     }
@@ -710,6 +885,31 @@ def main() -> None:
             unpl_de_max = uc2.number_input("Max Debt/Eq", step=0.1, key="unpl_de_max", placeholder="0.5")
             unpl_p_min = uc1.number_input("Min Price ₹", step=10.0, key="unpl_p_min", placeholder="50")
             unpl_p_max = uc2.number_input("Max Price ₹", step=10.0, key="unpl_p_max", placeholder="2000")
+
+        elif view == "news":
+            nh1, nh2 = st.columns([2, 1])
+            nh1.markdown("**Market News Filters**")
+            nh2.button("↺ Reset", key="btn_reset_news", on_click=_reset_news_cb, use_container_width=True)
+            st.caption("Summary headlines & themes")
+            news_search = st.text_input("Search News / Stocks / Topics", key="news_search", placeholder="Nifty, RBI, Fed, Reliance, Oil...")
+            news_topic = st.selectbox(
+                "Topic Category",
+                ["All Market Topics", "Indices & Pulse", "Earnings & Flows", "Policy & Macro", "Commodities & FX", "Corporate & Sectors", "Global Business"],
+                key="news_topic",
+            )
+            news_sent = st.selectbox(
+                "Sentiment Tone",
+                ["All Sentiment", "Bullish", "Cautious", "Neutral"],
+                key="news_sent",
+            )
+            news_src = st.selectbox(
+                "News Source",
+                ["All Sources", "ET Markets", "ET Stocks", "LiveMint Markets", "CNBC Markets", "CNBC World", "MarketWatch", "BBC Business"],
+                key="news_src",
+            )
+            if st.button("↻ Sync Live News", use_container_width=True):
+                fetch_market_news.clear()
+                st.rerun()
 
         elif view == "deepdive":
             st.markdown("**Company Selection**")
@@ -1552,6 +1752,157 @@ def main() -> None:
                 "unpledgeTier": "Cleanliness Tier",
             },
         )
+
+    # =========================================================================
+    # VIEW: STOCK MARKET NEWS (SUMMARY BASIS: DOMESTIC & INTERNATIONAL)
+    # =========================================================================
+    elif view == "news":
+        nh_l, nh_r = st.columns([4.5, 1.3])
+        with st.spinner("Fetching live Domestic & International market news summaries..."):
+            news_bundle = fetch_market_news()
+        dom_all = news_bundle.get("domestic", [])
+        intl_all = news_bundle.get("international", [])
+        nh_l.caption(
+            f"Summary-basis market intelligence with separate **Domestic (India NSE/BSE)** & **International (Global)** feeds · Updated: **{news_bundle.get('updatedAt', '—')}**"
+        )
+        if nh_r.button("↻ Refresh News", use_container_width=True, key="btn_refresh_news_top"):
+            fetch_market_news.clear()
+            st.rerun()
+
+        # Precompute large-cap Indian symbol index for fast headline stock tagging
+        large_caps = df_raw[df_raw["marketCapCr"].fillna(0) >= 10000].sort_values("marketCapCr", ascending=False).head(250)
+        sym_lookup: List[tuple[str, str, Optional[float]]] = []
+        for _, lr in large_caps.iterrows():
+            sym = str(lr.get("primarySymbol") or "").strip().upper()
+            if len(sym) >= 3 and sym not in _AMBIGUOUS_SYMS:
+                pr = float(lr["price"]) if pd.notna(lr.get("price")) else None
+                sym_lookup.append((sym, str(lr.get("name") or sym), pr))
+
+        def _find_tickers(text: str) -> List[tuple[str, Optional[float]]]:
+            up = text.upper()
+            hits: List[tuple[str, Optional[float]]] = []
+            seen_s = set()
+            for sym, cname, pr in sym_lookup:
+                if re.search(rf"\b{re.escape(sym)}\b", up):
+                    if sym not in seen_s:
+                        seen_s.add(sym)
+                        hits.append((sym, pr))
+                else:
+                    short_name = re.sub(r"\s+(limited|ltd\.?|india)$", "", cname.strip(), flags=re.I).strip()
+                    if len(short_name) >= 7 and short_name.upper() in up and sym not in seen_s:
+                        seen_s.add(sym)
+                        hits.append((sym, pr))
+                if len(hits) >= 3:
+                    break
+            return hits
+
+        def _render_news_region(raw_items: List[Dict[str, Any]], heading: str, region_key: str) -> None:
+            q_news = str(news_search or "").strip().lower()
+            filtered = []
+            for it in raw_items:
+                if news_topic != "All Market Topics" and it["topic"] != news_topic:
+                    continue
+                if news_sent != "All Sentiment" and it["sentiment"] != news_sent:
+                    continue
+                if news_src != "All Sources" and it["source"] != news_src:
+                    continue
+                if q_news and q_news not in f"{it['title']} {it['summary']} {it['source']} {it['topic']}".lower():
+                    continue
+                filtered.append(it)
+
+            bull_n = sum(1 for x in filtered if x["sentiment"] == "Bullish")
+            bear_n = sum(1 for x in filtered if x["sentiment"] == "Cautious")
+            neut_n = len(filtered) - bull_n - bear_n
+
+            nk1, nk2, nk3, nk4 = st.columns(4)
+            nk1.metric("Summary Stories", f"{len(filtered):,}", f"Out of {len(raw_items):,} {region_key} briefs")
+            nk2.metric("Bullish / Positive Tone", f"{bull_n:,}", "Upgrades, gains, profits")
+            nk3.metric("Cautious / Bearish Tone", f"{bear_n:,}", "Drops, risks, headwinds")
+            nk4.metric("Neutral / Policy / Macro", f"{neut_n:,}", "Regulatory & macro briefs")
+
+            # Executive Summary Brief (distinct top-theme takeaways)
+            topic_counts: Dict[str, int] = {}
+            for x in filtered:
+                topic_counts[x["topic"]] = topic_counts.get(x["topic"], 0) + 1
+            topic_summary = " · ".join(f"{k} ({v})" for k, v in sorted(topic_counts.items(), key=lambda kv: -kv[1]))
+
+            seen_topics = set()
+            bullets = []
+            for x in filtered:
+                if x["topic"] not in seen_topics:
+                    seen_topics.add(x["topic"])
+                    bullets.append(x)
+                if len(bullets) >= 4:
+                    break
+            for x in filtered:
+                if len(bullets) >= 4:
+                    break
+                if x not in bullets:
+                    bullets.append(x)
+
+            st.markdown(f"#### {heading} — Executive Summary Brief")
+            if topic_summary:
+                st.caption(f"Active Themes: {topic_summary}")
+            if not bullets:
+                st.info("No news summaries match your current sidebar filters. Click Reset in the left sidebar.")
+                return
+
+            brief_html = "".join(
+                f"<li style='margin-bottom:4px;'><strong>[{html.escape(b['topic'])}]</strong> {html.escape(b['summary'])} "
+                f"<span style='color:#8ea3c2;'>({html.escape(b['source'])})</span></li>"
+                for b in bullets
+            )
+            st.markdown(
+                f"<div class='sig-card-box'><ul style='margin:0;padding-left:18px;font-size:13px;line-height:1.5;'>{brief_html}</ul></div>",
+                unsafe_allow_html=True,
+            )
+
+            col_l, col_r = st.columns(2)
+            for idx, it in enumerate(filtered):
+                pill_cls = "pill-buy" if it["sentiment"] == "Bullish" else ("pill-sell" if it["sentiment"] == "Cautious" else "pill-hold")
+                tickers = _find_tickers(f"{it['title']} {it['summary']}") if region_key == "India" else []
+                chips_parts = []
+                for sym, pr in tickers:
+                    pr_txt = f" ₹{pr:,.0f}" if pr is not None else ""
+                    chips_parts.append(
+                        "<span style='display:inline-block;margin-right:6px;margin-top:6px;padding:2px 7px;border-radius:6px;background:#1e293b;border:1px solid #334155;font-size:11px;font-weight:700;color:#e2e8f0;'>"
+                        + html.escape(sym + pr_txt)
+                        + "</span>"
+                    )
+                chips_block = ("<div>" + "".join(chips_parts) + "</div>") if chips_parts else ""
+                src_esc = html.escape(it["source"])
+                top_esc = html.escape(it["topic"])
+                sen_esc = html.escape(it["sentiment"])
+                pub_esc = html.escape(it["pubIst"])
+                lnk_esc = html.escape(it["link"])
+                tit_esc = html.escape(it["title"])
+                sum_esc = html.escape(it["summary"])
+                card_html = (
+                    f"<div class='sig-card-box'>"
+                    f"<div style='display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;'>"
+                    f"<div><span class='pill-hold'>{src_esc}</span> "
+                    f"<span class='pill-hold' style='background:rgba(59,130,246,0.16);color:#60a5fa;'>{top_esc}</span> "
+                    f"<span class='{pill_cls}'>{sen_esc}</span></div>"
+                    f"<span style='font-size:11.5px;color:#8ea3c2;'>{pub_esc}</span>"
+                    f"</div>"
+                    f"<div style='font-size:14px;font-weight:700;margin-bottom:5px;'>"
+                    f"<a href='{lnk_esc}' target='_blank' rel='noopener noreferrer' style='color:#f8fafc;text-decoration:none;'>"
+                    f"{tit_esc} ↗</a></div>"
+                    f"<div style='font-size:12.5px;color:#cbd5e1;line-height:1.45;'>{sum_esc}</div>"
+                    f"{chips_block}"
+                    f"</div>"
+                )
+                target_col = col_l if idx % 2 == 0 else col_r
+                target_col.markdown(card_html, unsafe_allow_html=True)
+
+        tab_dom, tab_intl = st.tabs([
+            f"🇮🇳 Domestic News (India) · {len(dom_all)}",
+            f"🌍 International News (Global) · {len(intl_all)}",
+        ])
+        with tab_dom:
+            _render_news_region(dom_all, "🇮🇳 Domestic (India NSE/BSE) Markets", "India")
+        with tab_intl:
+            _render_news_region(intl_all, "🌍 International & Global Markets", "Global")
 
     # =========================================================================
     # VIEW 3: COMPANY DEEP DIVE
