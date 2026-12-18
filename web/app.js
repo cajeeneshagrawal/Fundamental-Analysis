@@ -33,6 +33,9 @@
     unpledgeSortDir: "desc",
     unpledgePage: 1,
     unpledgePageSize: 50,
+    newsRegion: "domestic",
+    newsData: null,
+    newsLoaded: false,
     alerts: [],
     alertNotify: false,
     activeCompany: null,
@@ -352,8 +355,8 @@
 
     const buys = state.signalsAll.filter((c) => c.signalLabel === "STRONG BUY" || c.signalLabel === "BUY").length;
     const sells = state.signalsAll.filter((c) => c.signalLabel === "STRONG SELL" || c.signalLabel === "REDUCE").length;
-    $("nav-buy-badge").textContent = `${fmtInt(buys)} Buy`;
-    $("nav-sell-badge").textContent = `${fmtInt(sells)} Sell`;
+    $("nav-buy-badge").textContent = `${fmtInt(buys)} B`;
+    $("nav-sell-badge").textContent = `${fmtInt(sells)} S`;
 
     applySignalFilters();
   }
@@ -579,19 +582,23 @@
     if ($("view-fii")) $("view-fii").classList.toggle("hidden", view !== "fii");
     if ($("view-pledge")) $("view-pledge").classList.toggle("hidden", view !== "pledge");
     if ($("view-unpledge")) $("view-unpledge").classList.toggle("hidden", view !== "unpledge");
+    if ($("view-news")) $("view-news").classList.toggle("hidden", view !== "news");
     if ($("view-alerts")) $("view-alerts").classList.toggle("hidden", view !== "alerts");
     $("sidebar-screener").classList.toggle("hidden", view !== "screener");
     $("sidebar-signals").classList.toggle("hidden", view !== "signals");
     if ($("sidebar-fii")) $("sidebar-fii").classList.toggle("hidden", view !== "fii");
     if ($("sidebar-pledge")) $("sidebar-pledge").classList.toggle("hidden", view !== "pledge");
     if ($("sidebar-unpledge")) $("sidebar-unpledge").classList.toggle("hidden", view !== "unpledge");
+    if ($("sidebar-news")) $("sidebar-news").classList.toggle("hidden", view !== "news");
     if ($("sidebar-alerts")) $("sidebar-alerts").classList.toggle("hidden", view !== "alerts");
     $("nav-tab-screener").classList.toggle("active", view === "screener");
     $("nav-tab-signals").classList.toggle("active", view === "signals");
     if ($("nav-tab-fii")) $("nav-tab-fii").classList.toggle("active", view === "fii");
     if ($("nav-tab-pledge")) $("nav-tab-pledge").classList.toggle("active", view === "pledge");
     if ($("nav-tab-unpledge")) $("nav-tab-unpledge").classList.toggle("active", view === "unpledge");
+    if ($("nav-tab-news")) $("nav-tab-news").classList.toggle("active", view === "news");
     if ($("nav-tab-alerts")) $("nav-tab-alerts").classList.toggle("active", view === "alerts");
+    if (view === "news" && !state.newsLoaded) loadMarketNews(false);
     if (window.location.hash !== "#" + view) {
       history.replaceState(null, "", "#" + view);
     }
@@ -1282,7 +1289,8 @@
       applyUnpledgeFilters();
       await loadAlerts();
       evaluateAllAlerts(false);
-      $("sync-status").textContent = `Live · ${fmtInt(state.all.length)}`;
+      $("sync-status").textContent = `● ${fmtInt(state.all.length)}`;
+      $("sync-status").title = `Live dataset: ${fmtInt(state.all.length)} companies`;
       $("sync-status").className = "sync-pill ok";
       checkScheduleStatus();
     } catch (err) {
@@ -2280,6 +2288,172 @@
     URL.revokeObjectURL(a.href);
   }
 
+  function switchNewsRegion(region) {
+    state.newsRegion = region;
+    if ($("news-subtab-domestic")) $("news-subtab-domestic").classList.toggle("active", region === "domestic");
+    if ($("news-subtab-international")) $("news-subtab-international").classList.toggle("active", region === "international");
+    if ($("news-side-dom")) {
+      $("news-side-dom").className = `btn btn-sm ${region === "domestic" ? "btn-primary" : "btn-secondary"}`;
+    }
+    if ($("news-side-intl")) {
+      $("news-side-intl").className = `btn btn-sm ${region === "international" ? "btn-primary" : "btn-secondary"}`;
+    }
+    populateNewsSources();
+    renderNewsView();
+  }
+
+  function populateNewsSources() {
+    const sel = $("news-source");
+    if (!sel || !state.newsData) return;
+    const list = state.newsRegion === "international" ? (state.newsData.international || []) : (state.newsData.domestic || []);
+    const sources = [...new Set(list.map((x) => x.source).filter(Boolean))].sort();
+    const cur = sel.value;
+    sel.innerHTML = '<option value="ALL">All Sources</option>';
+    sources.forEach((s) => {
+      const o = document.createElement("option");
+      o.value = s;
+      o.textContent = s;
+      sel.appendChild(o);
+    });
+    if (sources.includes(cur)) sel.value = cur;
+  }
+
+  async function loadMarketNews(force = false) {
+    if ($("news-updated-lbl")) $("news-updated-lbl").textContent = "Fetching live news feeds…";
+    if ($("news-cards-list") && !state.newsData) {
+      $("news-cards-list").innerHTML = '<div class="panel muted">Loading Domestic &amp; International market summaries…</div>';
+    }
+    try {
+      const res = await fetch(`/api/news${force ? "?refresh=1" : ""}`);
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "News load failed");
+      state.newsData = data;
+      state.newsLoaded = true;
+      if ($("news-dom-cnt")) $("news-dom-cnt").textContent = fmtInt((data.domestic || []).length);
+      if ($("news-intl-cnt")) $("news-intl-cnt").textContent = fmtInt((data.international || []).length);
+      if ($("news-updated-lbl") && data.fetchedAt) {
+        $("news-updated-lbl").textContent = `Updated: ${data.fetchedAt.replace("T", " ").slice(0, 19)}`;
+      }
+      populateNewsSources();
+      renderNewsView();
+    } catch (err) {
+      if ($("news-updated-lbl")) $("news-updated-lbl").textContent = "News fetch failed";
+      if ($("news-cards-list")) $("news-cards-list").innerHTML = '<div class="panel muted">Could not load live market news feeds. Click Refresh News to retry.</div>';
+    }
+  }
+
+  function findMentionedCompanies(text) {
+    if (!state.all || !state.all.length || !text) return [];
+    const upper = text.toUpperCase();
+    const hits = [];
+    for (const c of state.all) {
+      if (hits.length >= 3) break;
+      if (!c.primarySymbol || (c.marketCapCr || 0) < 10000) continue;
+      const sym = c.primarySymbol.toUpperCase();
+      if (sym.length >= 4 && !/^(BANK|INDIA|POWER|STEEL|TECH|LIFE|HOME|STAR|GOLD|FAST|OIL)$/.test(sym)) {
+        const re = new RegExp(`\\b${sym.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+        if (re.test(upper)) {
+          hits.push(c);
+          continue;
+        }
+      }
+      if (c.name && c.name.length >= 8) {
+        const shortName = c.name.replace(/\s+(Limited|Ltd\.?)$/i, "").trim().toUpperCase();
+        if (shortName.length >= 6 && upper.includes(shortName)) {
+          hits.push(c);
+        }
+      }
+    }
+    return hits;
+  }
+
+  function renderNewsView() {
+    if (!state.newsData || !$("news-cards-list")) return;
+    const isIntl = state.newsRegion === "international";
+    const allList = isIntl ? (state.newsData.international || []) : (state.newsData.domestic || []);
+    const digest = (isIntl ? state.newsData.internationalDigest : state.newsData.domesticDigest) || {};
+
+    const q = ($("news-search") ? $("news-search").value : "").trim().toLowerCase();
+    const topic = $("news-topic") ? $("news-topic").value : "ALL";
+    const sentiment = $("news-sentiment") ? $("news-sentiment").value : "ALL";
+    const source = $("news-source") ? $("news-source").value : "ALL";
+
+    const filtered = allList.filter((item) => {
+      if (topic !== "ALL" && item.topic !== topic) return false;
+      if (sentiment !== "ALL" && item.sentiment !== sentiment) return false;
+      if (source !== "ALL" && item.source !== source) return false;
+      if (q) {
+        const hay = `${item.title || ""} ${item.summary || ""} ${item.source || ""} ${item.topic || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const bullCnt = filtered.filter((x) => x.sentiment === "Bullish").length;
+    const bearCnt = filtered.filter((x) => x.sentiment === "Cautious").length;
+    const neutCnt = filtered.length - bullCnt - bearCnt;
+
+    $("news-kpi-title").textContent = isIntl ? "International Summary Stories" : "Domestic Summary Stories";
+    $("news-kpi-total").textContent = fmtInt(filtered.length);
+    $("news-kpi-shown").textContent = `Out of ${fmtInt(allList.length)} ${isIntl ? "global" : "India"} summaries`;
+    $("news-kpi-bull").textContent = fmtInt(bullCnt);
+    $("news-kpi-bear").textContent = fmtInt(bearCnt);
+    $("news-kpi-neut").textContent = fmtInt(neutCnt);
+    $("news-digest-heading").textContent = isIntl
+      ? "🌍 International Markets Executive Summary Brief"
+      : "🇮🇳 Domestic (India NSE/BSE) Markets Executive Summary Brief";
+
+    const themes = digest.themes || [];
+    $("news-theme-pills").innerHTML = themes.map((t) => `
+      <button type="button" class="news-theme-pill ${topic === t.topic ? "active" : ""}" data-topic="${escapeHtml(t.topic)}">
+        ${escapeHtml(t.topic)} (${t.count})
+      </button>`).join("");
+    $("news-theme-pills").querySelectorAll(".news-theme-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tp = btn.getAttribute("data-topic");
+        $("news-topic").value = $("news-topic").value === tp ? "ALL" : tp;
+        renderNewsView();
+      });
+    });
+
+    const bullets = filtered.slice(0, 4).map((x) => `<li><strong>[${escapeHtml(x.topic)}]</strong> ${escapeHtml(x.summary || x.title)} <span class="muted">(${escapeHtml(x.source)})</span></li>`);
+    $("news-brief-bullets").innerHTML = bullets.length
+      ? bullets.join("")
+      : '<li class="muted">No matching summaries for current news filters.</li>';
+
+    if (!filtered.length) {
+      $("news-cards-list").innerHTML = '<div class="panel muted">No market news summaries match your active filter. Click Reset to view all stories.</div>';
+      return;
+    }
+
+    $("news-cards-list").innerHTML = filtered.map((item) => {
+      const sentCls = item.sentiment === "Bullish" ? "sig-pill-strong-buy" : (item.sentiment === "Cautious" ? "sig-pill-strong-sell" : "sig-pill-hold");
+      const mentioned = isIntl ? [] : findMentionedCompanies(`${item.title} ${item.summary}`);
+      const chips = mentioned.map((c) => `<button type="button" class="preset-chip" style="padding:2px 8px;font-size:10.5px;" data-news-coid="${escapeHtml(c.id)}">${escapeHtml(c.primarySymbol)} ${c.price != null ? "₹" + fmtNum(c.price, 0) : ""}</button>`).join("");
+      return `
+        <article class="news-card">
+          <div class="news-card-meta">
+            <div class="news-card-badges">
+              <span class="badge badge-dual">${escapeHtml(item.source)}</span>
+              <span class="badge badge-nse">${escapeHtml(item.topic)}</span>
+              <span class="sig-pill ${sentCls}">${escapeHtml(item.sentiment)}</span>
+            </div>
+            <span class="muted">${escapeHtml(item.publishedAt || "")}</span>
+          </div>
+          <a class="news-title" href="${escapeHtml(item.link || "#")}" target="_blank" rel="noopener">${escapeHtml(item.title)} ↗</a>
+          <p class="news-summary">${escapeHtml(item.summary || "")}</p>
+          ${chips ? `<div class="news-tickers">${chips}</div>` : ""}
+        </article>`;
+    }).join("");
+
+    $("news-cards-list").querySelectorAll("button[data-news-coid]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const co = state.all.find((x) => x.id === btn.getAttribute("data-news-coid"));
+        if (co) openCompanyDrawer(co);
+      });
+    });
+  }
+
   function wireEvents() {
     let timer = null;
     const debounceFilter = () => {
@@ -2357,6 +2531,7 @@
     if ($("nav-tab-fii")) $("nav-tab-fii").addEventListener("click", () => switchView("fii"));
     if ($("nav-tab-pledge")) $("nav-tab-pledge").addEventListener("click", () => switchView("pledge"));
     if ($("nav-tab-unpledge")) $("nav-tab-unpledge").addEventListener("click", () => switchView("unpledge"));
+    if ($("nav-tab-news")) $("nav-tab-news").addEventListener("click", () => switchView("news"));
     if ($("nav-tab-alerts")) $("nav-tab-alerts").addEventListener("click", () => switchView("alerts"));
 
     let sigTimer = null;
@@ -2595,6 +2770,27 @@
       state.unpledgeSortDir = "desc";
       applyUnpledgeFilters();
     });
+    if ($("news-subtab-domestic")) $("news-subtab-domestic").addEventListener("click", () => switchNewsRegion("domestic"));
+    if ($("news-subtab-international")) $("news-subtab-international").addEventListener("click", () => switchNewsRegion("international"));
+    if ($("news-side-dom")) $("news-side-dom").addEventListener("click", () => switchNewsRegion("domestic"));
+    if ($("news-side-intl")) $("news-side-intl").addEventListener("click", () => switchNewsRegion("international"));
+    if ($("btn-refresh-news")) $("btn-refresh-news").addEventListener("click", () => loadMarketNews(true));
+    if ($("btn-refresh-news-main")) $("btn-refresh-news-main").addEventListener("click", () => loadMarketNews(true));
+    let newsTimer = null;
+    if ($("news-search")) $("news-search").addEventListener("input", () => {
+      clearTimeout(newsTimer);
+      newsTimer = setTimeout(renderNewsView, 150);
+    });
+    ["news-topic", "news-sentiment", "news-source"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("change", renderNewsView);
+    });
+    if ($("btn-reset-news")) $("btn-reset-news").addEventListener("click", () => {
+      if ($("news-search")) $("news-search").value = "";
+      if ($("news-topic")) $("news-topic").value = "ALL";
+      if ($("news-sentiment")) $("news-sentiment").value = "ALL";
+      if ($("news-source")) $("news-source").value = "ALL";
+      renderNewsView();
+    });
     if (window.location.hash === "#signals") {
       switchView("signals");
     } else if (window.location.hash === "#fii") {
@@ -2603,6 +2799,8 @@
       switchView("pledge");
     } else if (window.location.hash === "#unpledge") {
       switchView("unpledge");
+    } else if (window.location.hash === "#news") {
+      switchView("news");
     } else if (window.location.hash === "#alerts") {
       switchView("alerts");
     }

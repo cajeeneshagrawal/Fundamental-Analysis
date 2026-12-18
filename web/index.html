@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>India NSE &amp; BSE Equity Fundamentals Dashboard</title>
-  <link rel="stylesheet" href="styles.css?v=10" />
+  <link rel="stylesheet" href="styles.css?v=12" />
 </head>
 <body>
   <div class="app-shell">
@@ -456,6 +456,67 @@
           </div>
         </div>
 
+        <!-- Market News Filters (Domestic / International) -->
+        <div id="sidebar-news" class="hidden">
+          <div class="sidebar-head">
+            <div>
+              <h3>Market News</h3>
+              <span class="muted">Summary headlines &amp; themes</span>
+            </div>
+            <button id="btn-reset-news" class="btn btn-ghost btn-sm">↺ Reset</button>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-label">News Region Tab</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+              <button id="news-side-dom" class="btn btn-primary btn-sm" style="justify-content:center;">🇮🇳 Domestic</button>
+              <button id="news-side-intl" class="btn btn-secondary btn-sm" style="justify-content:center;">🌍 Global</button>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-stack">
+              <div class="field">
+                <label for="news-search">Search News / Stocks / Topics</label>
+                <input id="news-search" type="text" placeholder="Nifty, RBI, Fed, Reliance, Oil..." />
+              </div>
+              <div class="field">
+                <label for="news-topic">Topic Category</label>
+                <select id="news-topic">
+                  <option value="ALL">All Market Topics</option>
+                  <option value="Indices & Pulse">Indices &amp; Pulse</option>
+                  <option value="Earnings & Flows">Earnings &amp; Flows</option>
+                  <option value="Policy & Macro">Policy &amp; Macro</option>
+                  <option value="Commodities & FX">Commodities &amp; FX</option>
+                  <option value="Corporate & Sectors">Corporate &amp; Sectors</option>
+                  <option value="Global Business">Global Business</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="news-sentiment">Sentiment Tone</label>
+                <select id="news-sentiment">
+                  <option value="ALL">All Sentiment</option>
+                  <option value="Bullish">Bullish / Positive</option>
+                  <option value="Cautious">Cautious / Bearish</option>
+                  <option value="Neutral">Neutral / Policy</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="news-source">News Source</label>
+                <select id="news-source">
+                  <option value="ALL">All Sources</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <button id="btn-refresh-news" class="btn btn-secondary" style="width:100%;justify-content:center;">
+              ↻ Sync Live News
+            </button>
+          </div>
+        </div>
+
         <!-- Watchlist Alerts Filters & Creator -->
         <div id="sidebar-alerts" class="hidden">
           <div class="sidebar-head">
@@ -544,10 +605,10 @@
             <button id="nav-tab-screener" class="main-tab active" data-view="screener">
               📊 Screener
             </button>
-            <button id="nav-tab-signals" class="main-tab" data-view="signals">
+            <button id="nav-tab-signals" class="main-tab" data-view="signals" title="Buy / Sell Fundamental Signals">
               🎯 Signals
-              <span id="nav-buy-badge" class="tab-badge badge-buy">— Buy</span>
-              <span id="nav-sell-badge" class="tab-badge badge-sell">— Sell</span>
+              <span id="nav-buy-badge" class="tab-badge badge-buy">— B</span>
+              <span id="nav-sell-badge" class="tab-badge badge-sell">— S</span>
             </button>
             <button id="nav-tab-fii" class="main-tab" data-view="fii">
               🏦 FII / DII
@@ -558,6 +619,9 @@
             <button id="nav-tab-unpledge" class="main-tab" data-view="unpledge">
               🔓 Unpledge
             </button>
+            <button id="nav-tab-news" class="main-tab" data-view="news">
+              📰 News
+            </button>
             <button id="nav-tab-alerts" class="main-tab" data-view="alerts">
               🔔 Alerts
               <span id="nav-alert-badge" class="tab-badge">0</span>
@@ -566,16 +630,16 @@
           <div class="header-actions">
             <div id="sync-status" class="sync-pill">Loading…</div>
             <button id="btn-live-prices" class="btn btn-secondary btn-sm" title="Fast-sync live NSE &amp; BSE intraday prices (~1.5s) while keeping fundamentals">
-              ⚡ Live Prices
+              ⚡ Live
             </button>
             <button id="btn-refresh" class="btn btn-primary btn-sm" title="Re-extract live data from NSE, BSE, Tickertape & TradingView">
-              ↻ Refresh
+              ↻ Sync
             </button>
             <button id="btn-export-filtered" class="btn btn-secondary btn-sm" title="Download currently filtered rows as CSV">
-              ⬇ Filtered
+              ⬇ CSV
             </button>
             <a href="/api/export.csv" class="btn btn-secondary btn-sm" title="Download full master CSV">
-              ⬇ Full
+              ⬇ All
             </a>
             <button id="btn-theme" class="btn btn-ghost btn-sm" title="Toggle Dark/Light theme">◐</button>
           </div>
@@ -1197,6 +1261,63 @@
         </div>
       </section>
     </div>
+
+    <!-- Stock Market News View (Separate Domestic & International Summary Tabs) -->
+    <div id="view-news" class="hidden">
+      <section class="panel news-subtabs-bar">
+        <div class="tabs-left">
+          <button id="news-subtab-domestic" class="main-tab active" data-news-tab="domestic">
+            🇮🇳 Domestic News (India)
+            <span id="news-dom-cnt" class="tab-badge badge-buy">—</span>
+          </button>
+          <button id="news-subtab-international" class="main-tab" data-news-tab="international">
+            🌍 International News (Global)
+            <span id="news-intl-cnt" class="tab-badge badge-watch">—</span>
+          </button>
+        </div>
+        <div class="header-actions">
+          <span id="news-updated-lbl" class="muted">Loading feeds…</span>
+          <button id="btn-refresh-news-main" class="btn btn-primary btn-sm">↻ Refresh News</button>
+        </div>
+      </section>
+
+      <section class="kpi-grid alert-kpis">
+        <div class="kpi-card">
+          <div class="kpi-title" id="news-kpi-title">Domestic Summary Stories</div>
+          <div class="kpi-value" id="news-kpi-total">—</div>
+          <div class="kpi-sub" id="news-kpi-shown">Showing matching summaries</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Bullish / Positive Tone</div>
+          <div class="kpi-value pos" id="news-kpi-bull">—</div>
+          <div class="kpi-sub">Upgrades, gains, profits</div>
+        </div>
+        <div class="kpi-card kpi-warn">
+          <div class="kpi-title">Cautious / Bearish Tone</div>
+          <div class="kpi-value neg" id="news-kpi-bear">—</div>
+          <div class="kpi-sub">Drops, risks, headwinds</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Neutral / Policy / Macro</div>
+          <div class="kpi-value" id="news-kpi-neut">—</div>
+          <div class="kpi-sub">Regulatory &amp; macro briefs</div>
+        </div>
+      </section>
+
+      <section class="panel news-digest-panel">
+        <div class="chart-header" style="margin-bottom:8px;">
+          <h3 id="news-digest-heading">🇮🇳 Domestic Market Summary Brief</h3>
+          <div id="news-theme-pills" class="news-theme-pills"></div>
+        </div>
+        <ul id="news-brief-bullets" class="news-brief-list">
+          <li class="muted">Fetching latest market summaries…</li>
+        </ul>
+      </section>
+
+      <section id="news-cards-list" class="news-grid">
+        <div class="panel muted">Loading news summaries…</div>
+      </section>
+    </div>
       </main>
     </div>
   </div>
@@ -1267,6 +1388,6 @@
     </div>
   </aside>
 
-  <script src="app.js?v=11"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>

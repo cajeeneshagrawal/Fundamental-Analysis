@@ -60,9 +60,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
-  padding: 7px 10px !important;
+  padding: 6px 8px !important;
 }
 .sidebar-brand {
   display: flex;
@@ -370,7 +370,7 @@ tbody td.num { text-align: right; }
 }
 .workspace-layout {
   display: grid;
-  grid-template-columns: 296px minmax(0, 1fr);
+  grid-template-columns: 280px minmax(0, 1fr);
   gap: 14px;
   align-items: start;
 }
@@ -434,10 +434,10 @@ tbody td.num { text-align: right; }
   background: var(--surface-2); border: 1px solid var(--border); font-size: 11px;
 }
 .main-tab {
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 4px 7px; border-radius: 8px;
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 4px 6px; border-radius: 8px;
   border: 1px solid var(--border); background: var(--surface-2);
-  color: var(--text-muted); font-size: 11px; font-weight: 700;
+  color: var(--text-muted); font-size: 10.8px; font-weight: 700;
   cursor: pointer; transition: 0.15s ease; white-space: nowrap;
 }
 .main-tab:hover { border-color: var(--accent); color: var(--text); }
@@ -446,7 +446,7 @@ tbody td.num { text-align: right; }
   box-shadow: 0 4px 14px rgba(37, 99, 235, 0.25);
 }
 .tab-badge {
-  padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 700;
+  padding: 1px 4px; border-radius: 999px; font-size: 10px; font-weight: 700;
 }
 .badge-buy { background: var(--green-soft); color: var(--green); }
 .badge-sell { background: var(--red-soft); color: var(--red); }
@@ -531,8 +531,29 @@ tbody td.num { text-align: right; }
 .pillar-chip { background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 6px 8px; font-size: 11px; }
 .pillar-chip strong { display: block; font-size: 13px; margin-top: 2px; }
 
-/* Watchlist Alerts & FII/DII & Pledge & Unpledge */
-#view-alerts, #view-fii, #view-pledge, #view-unpledge { display: flex; flex-direction: column; gap: 14px; }
+/* Watchlist Alerts & FII/DII & Pledge & Unpledge & News */
+#view-alerts, #view-fii, #view-pledge, #view-unpledge, #view-news { display: flex; flex-direction: column; gap: 14px; }
+.news-subtabs-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 12px !important; }
+.news-theme-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.news-theme-pill {
+  padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--text-muted); font-size: 11px; font-weight: 600; cursor: pointer;
+}
+.news-theme-pill:hover, .news-theme-pill.active { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
+.news-brief-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; line-height: 1.5; }
+.news-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1020px) { .news-grid { grid-template-columns: 1fr; } }
+.news-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  padding: 13px 15px; display: flex; flex-direction: column; gap: 7px; transition: border-color 0.15s;
+}
+.news-card:hover { border-color: var(--accent); }
+.news-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 11px; }
+.news-card-badges { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.news-title { font-size: 13.5px; font-weight: 700; color: var(--text); text-decoration: none; line-height: 1.4; }
+.news-title:hover { color: var(--accent); text-decoration: underline; }
+.news-summary { font-size: 12.5px; color: var(--text-muted); line-height: 1.5; margin: 0; }
+.news-tickers { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 2px; }
 .alert-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 1100px) { .alert-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .badge-trig { background: rgba(245, 158, 11, 0.22); color: #fbbf24; }
