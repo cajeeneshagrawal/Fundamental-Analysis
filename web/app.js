@@ -2367,6 +2367,41 @@
     return hits;
   }
 
+  function istDateKey(tsUnix) {
+    if (!tsUnix || Number(tsUnix) <= 0) return "";
+    return new Date((Number(tsUnix) + 19800) * 1000).toISOString().slice(0, 10);
+  }
+
+  function shiftIstDateKey(daysAgo = 0) {
+    const istNowMs = Date.now() + 19800 * 1000 - daysAgo * 86400 * 1000;
+    return new Date(istNowMs).toISOString().slice(0, 10);
+  }
+
+  function applyNewsDatePreset() {
+    const preset = $("news-date-preset") ? $("news-date-preset").value : "ALL";
+    const fromEl = $("news-date-from");
+    const toEl = $("news-date-to");
+    if (!fromEl || !toEl) return;
+    if (preset === "ALL") {
+      fromEl.value = "";
+      toEl.value = "";
+    } else if (preset === "TODAY") {
+      const t = shiftIstDateKey(0);
+      fromEl.value = t;
+      toEl.value = t;
+    } else if (preset === "24H") {
+      fromEl.value = shiftIstDateKey(1);
+      toEl.value = shiftIstDateKey(0);
+    } else if (preset === "3D") {
+      fromEl.value = shiftIstDateKey(2);
+      toEl.value = shiftIstDateKey(0);
+    } else if (preset === "7D") {
+      fromEl.value = shiftIstDateKey(6);
+      toEl.value = shiftIstDateKey(0);
+    }
+    renderNewsView();
+  }
+
   function renderNewsView() {
     if (!state.newsData || !$("news-cards-list")) return;
     const isIntl = state.newsRegion === "international";
@@ -2377,11 +2412,27 @@
     const topic = $("news-topic") ? $("news-topic").value : "ALL";
     const sentiment = $("news-sentiment") ? $("news-sentiment").value : "ALL";
     const source = $("news-source") ? $("news-source").value : "ALL";
+    const datePreset = $("news-date-preset") ? $("news-date-preset").value : "ALL";
+    const dateFrom = $("news-date-from") ? $("news-date-from").value : "";
+    const dateTo = $("news-date-to") ? $("news-date-to").value : "";
+    const nowUnix = Math.floor(Date.now() / 1000);
+    const hasDateFilter = datePreset !== "ALL" || Boolean(dateFrom) || Boolean(dateTo);
 
     const filtered = allList.filter((item) => {
       if (topic !== "ALL" && item.topic !== topic) return false;
       if (sentiment !== "ALL" && item.sentiment !== sentiment) return false;
       if (source !== "ALL" && item.source !== source) return false;
+      if (hasDateFilter) {
+        const ts = Number(item.tsUnix || 0);
+        if (!ts) return false;
+        if (datePreset === "24H") {
+          if (ts < nowUnix - 86400) return false;
+        } else {
+          const itemDay = istDateKey(ts);
+          if (dateFrom && itemDay < dateFrom) return false;
+          if (dateTo && itemDay > dateTo) return false;
+        }
+      }
       if (q) {
         const hay = `${item.title || ""} ${item.summary || ""} ${item.source || ""} ${item.topic || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -2395,7 +2446,12 @@
 
     $("news-kpi-title").textContent = isIntl ? "International Summary Stories" : "Domestic Summary Stories";
     $("news-kpi-total").textContent = fmtInt(filtered.length);
-    $("news-kpi-shown").textContent = `Out of ${fmtInt(allList.length)} ${isIntl ? "global" : "India"} summaries`;
+    let dateSuffix = "";
+    if (datePreset === "24H") dateSuffix = " · Last 24h";
+    else if (dateFrom && dateTo) dateSuffix = dateFrom === dateTo ? ` · ${dateFrom}` : ` · ${dateFrom} to ${dateTo}`;
+    else if (dateFrom) dateSuffix = ` · From ${dateFrom}`;
+    else if (dateTo) dateSuffix = ` · Up to ${dateTo}`;
+    $("news-kpi-shown").textContent = `Out of ${fmtInt(allList.length)} ${isIntl ? "global" : "India"} summaries${dateSuffix}`;
     $("news-kpi-bull").textContent = fmtInt(bullCnt);
     $("news-kpi-bear").textContent = fmtInt(bearCnt);
     $("news-kpi-neut").textContent = fmtInt(neutCnt);
@@ -2784,11 +2840,21 @@
     ["news-topic", "news-sentiment", "news-source"].forEach((id) => {
       if ($(id)) $(id).addEventListener("change", renderNewsView);
     });
+    if ($("news-date-preset")) $("news-date-preset").addEventListener("change", applyNewsDatePreset);
+    ["news-date-from", "news-date-to"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("change", () => {
+        if ($("news-date-preset")) $("news-date-preset").value = "CUSTOM";
+        renderNewsView();
+      });
+    });
     if ($("btn-reset-news")) $("btn-reset-news").addEventListener("click", () => {
       if ($("news-search")) $("news-search").value = "";
       if ($("news-topic")) $("news-topic").value = "ALL";
       if ($("news-sentiment")) $("news-sentiment").value = "ALL";
       if ($("news-source")) $("news-source").value = "ALL";
+      if ($("news-date-preset")) $("news-date-preset").value = "ALL";
+      if ($("news-date-from")) $("news-date-from").value = "";
+      if ($("news-date-to")) $("news-date-to").value = "";
       renderNewsView();
     });
     if (window.location.hash === "#signals") {

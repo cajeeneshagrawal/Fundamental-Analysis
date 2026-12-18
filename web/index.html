@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>India NSE &amp; BSE Equity Fundamentals Dashboard</title>
-  <link rel="stylesheet" href="styles.css?v=12" />
+  <link rel="stylesheet" href="styles.css?v=13" />
 </head>
 <body>
   <div class="app-shell">
@@ -506,6 +506,27 @@
                 <select id="news-source">
                   <option value="ALL">All Sources</option>
                 </select>
+              </div>
+              <div class="field">
+                <label for="news-date-preset">Date Range</label>
+                <select id="news-date-preset">
+                  <option value="ALL">All Available Dates</option>
+                  <option value="TODAY">Today (IST)</option>
+                  <option value="24H">Last 24 Hours</option>
+                  <option value="3D">Last 3 Days</option>
+                  <option value="7D">Last 7 Days</option>
+                  <option value="CUSTOM">Custom Date Range</option>
+                </select>
+              </div>
+              <div class="num-grid">
+                <div class="num-field">
+                  <label for="news-date-from">From Date</label>
+                  <input id="news-date-from" type="date" />
+                </div>
+                <div class="num-field">
+                  <label for="news-date-to">To Date</label>
+                  <input id="news-date-to" type="date" />
+                </div>
               </div>
             </div>
           </div>
@@ -1388,6 +1409,6 @@
     </div>
   </aside>
 
-  <script src="app.js?v=13"></script>
+  <script src="app.js?v=14"></script>
 </body>
 </html>

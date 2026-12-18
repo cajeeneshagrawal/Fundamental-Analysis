@@ -429,6 +429,8 @@ tbody td.num { text-align: right; }
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
 }
 .num-grid .num-field input { width: 100%; padding: 6px 8px; }
+.num-field input[type="date"] { color-scheme: dark; font-size: 11px; padding: 5px 6px; }
+html[data-theme="light"] .num-field input[type="date"] { color-scheme: light; }
 .weights-box {
   margin-top: 8px; padding: 7px 9px; border-radius: 8px;
   background: var(--surface-2); border: 1px solid var(--border); font-size: 11px;
