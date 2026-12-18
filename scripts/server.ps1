@@ -14,6 +14,7 @@ $WebDir = Join-Path $ProjectRoot "web"
 $FetchScript = Join-Path $PSScriptRoot "fetch_all_data.ps1"
 
 $script:UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+$script:Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $script:JS = New-Object System.Web.Script.Serialization.JavaScriptSerializer
 $script:JS.MaxJsonLength = [int]::MaxValue
 $script:JS.RecursionLimit = 100
@@ -350,7 +351,7 @@ function Sync-LivePrices {
     if ($records.Length -gt 0 -and -not $outJson.StartsWith("[{")) {
         throw "Live price JSON serialization failed unexpectedly."
     }
-    [System.IO.File]::WriteAllText($masterPath, $outJson, [System.Text.Encoding]::UTF8)
+    [System.IO.File]::WriteAllText($masterPath, $outJson, $script:Utf8NoBom)
 
     if (Test-Path $csvPath) {
         $csvCols = @(
@@ -374,7 +375,7 @@ function Sync-LivePrices {
             }
             [void]$sb.AppendLine(($vals -join ","))
         }
-        [System.IO.File]::WriteAllText($csvPath, $sb.ToString(), [System.Text.Encoding]::UTF8)
+        [System.IO.File]::WriteAllText($csvPath, $sb.ToString(), $script:Utf8NoBom)
     }
 
     $nowStr = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
@@ -383,7 +384,7 @@ function Sync-LivePrices {
         $metaObj = $script:JS.DeserializeObject($metaRaw)
         $metaObj["livePricesAt"] = $nowStr
         $metaObj["livePricesUpdated"] = $updated
-        [System.IO.File]::WriteAllText($metaPath, $script:JS.Serialize($metaObj), [System.Text.Encoding]::UTF8)
+        [System.IO.File]::WriteAllText($metaPath, $script:JS.Serialize($metaObj), $script:Utf8NoBom)
     }
 
     return @{
@@ -617,7 +618,7 @@ try {
                     $arr = if ($parsed -and $parsed.ContainsKey("alerts")) { $parsed["alerts"] } else { @() }
                     $jsonOut = if ($null -eq $arr -or $arr.Count -eq 0) { "[]" } else { $script:JS.Serialize($arr) }
                     if (-not $jsonOut.StartsWith("[")) { throw "Invalid alerts payload" }
-                    [System.IO.File]::WriteAllText($alertsPath, $jsonOut, [System.Text.Encoding]::UTF8)
+                    [System.IO.File]::WriteAllText($alertsPath, $jsonOut, $script:Utf8NoBom)
                     Send-Json -Context $ctx -StatusCode 200 -Obj @{ ok = $true; count = $arr.Count }
                 } else {
                     Send-Json -Context $ctx -StatusCode 405 -Obj @{ error = "Method not allowed" }
