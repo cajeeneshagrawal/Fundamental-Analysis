@@ -92,11 +92,33 @@ def load_data() -> tuple[pd.DataFrame, Dict]:
             "promoterChange3MPct", "promoterChange6MPct", "fiiChange3MPct", "fiiChange6MPct",
             "diiChange3MPct", "diiChange6MPct", "instChange3MPct", "instChange6MPct",
             "mfHoldingPct", "mfChange3MPct", "mfChange6MPct", "insuranceHoldingPct",
+            "promoterHoldingPct", "promoterPledgedOfHoldingPct", "promoterPledgedTotalPct",
+            "marketCapCr", "debtToEquity", "roce", "price",
         ):
             if col not in df.columns:
                 df[col] = pd.NA
             else:
                 df[col] = pd.to_numeric(df[col], errors="coerce")
+        unp = (df["promoterHoldingPct"] - df["promoterPledgedTotalPct"]).clip(lower=0.0)
+        unp = unp.where(df["promoterPledgedTotalPct"].notna(), df["promoterHoldingPct"].where(df["promoterPledgedOfHoldingPct"] == 0, pd.NA))
+        df["unpledgedPromoterPct"] = unp.round(2)
+        df["pledgedValueCr"] = ((df["marketCapCr"] * df["promoterPledgedTotalPct"]) / 100.0).round(2)
+
+        def _risk_tier(v: Any) -> str:
+            if pd.isna(v):
+                return "No Data"
+            fv = float(v)
+            if fv == 0:
+                return "Clean 0%"
+            if fv >= 50:
+                return "Critical ≥50%"
+            if fv >= 25:
+                return "High 25–50%"
+            if fv >= 10:
+                return "Moderate 10–25%"
+            return "Low <10%"
+
+        df["pledgeRiskTier"] = df["promoterPledgedOfHoldingPct"].apply(_risk_tier)
     meta = json.loads(META_PATH.read_text(encoding="utf-8-sig")) if META_PATH.exists() else {}
     return df, meta
 
@@ -212,6 +234,16 @@ def _reset_fii_cb() -> None:
         st.session_state[k] = None
 
 
+def _reset_pledge_cb() -> None:
+    st.session_state["pl_search"] = ""
+    st.session_state["pl_tier"] = "All Companies (With All Pledge Data)"
+    st.session_state["pl_ex"] = "All (NSE & BSE)"
+    st.session_state["pl_sec"] = "All Sectors"
+    st.session_state["pl_mcap"] = "All Caps"
+    for k in ("pl_pct_min", "pl_pct_max", "pl_prom_min", "pl_val_min", "pl_p_min", "pl_p_max"):
+        st.session_state[k] = None
+
+
 def _init_widget_state() -> None:
     defaults = {
         "k_search": "",
@@ -230,6 +262,11 @@ def _init_widget_state() -> None:
         "fii_ex": "All (NSE & BSE)",
         "fii_sec": "All Sectors",
         "fii_mcap": "All Caps",
+        "pl_search": "",
+        "pl_tier": "All Companies (With All Pledge Data)",
+        "pl_ex": "All (NSE & BSE)",
+        "pl_sec": "All Sectors",
+        "pl_mcap": "All Caps",
         "a_thr_in": 0.0,
     }
     for k, v in defaults.items():
@@ -238,6 +275,7 @@ def _init_widget_state() -> None:
         "k_price_min", "k_price_max", "s_price_min", "s_price_max", "s_fii", "s_dii",
         "fii_chg3m_min", "fii_chg3m_max", "dii_chg3m_min", "dii_chg3m_max",
         "fii_hold_min", "dii_hold_min", "fii_p_min", "fii_p_max",
+        "pl_pct_min", "pl_pct_max", "pl_prom_min", "pl_val_min", "pl_p_min", "pl_p_max",
     ]:
         st.session_state.setdefault(k, None)
     st.session_state.setdefault("nav_view_key", "screener")
@@ -371,11 +409,12 @@ def main() -> None:
     trig_cnt = sum(1 for a, ev in alert_evals if a.get("enabled", True) is not False and ev["triggered"])
 
     # Slim single-row top navigation & actions bar (zero bulky upper headers/filters)
-    nav_keys = ["screener", "signals", "fii", "deepdive", "alerts"]
+    nav_keys = ["screener", "signals", "fii", "pledge", "deepdive", "alerts"]
     nav_labels = {
         "screener": "📊 Screener",
         "signals": f"🎯 Signals ({buy_cnt:,} Buy · {sell_cnt:,} Sell)",
         "fii": "🏦 FII / DII",
+        "pledge": "🔒 Pledge",
         "deepdive": "🔍 Deep Dive",
         "alerts": f"🔔 Alerts ({trig_cnt} Hit)" if trig_cnt else f"🔔 Alerts ({len(alerts)})",
     }
@@ -567,6 +606,42 @@ def main() -> None:
             dii_hold_min = fc4.number_input("Min DII %", step=1.0, key="dii_hold_min", placeholder="5")
             fii_p_min = fc3.number_input("Min Price ₹", step=10.0, key="fii_p_min", placeholder="50")
             fii_p_max = fc4.number_input("Max Price ₹", step=10.0, key="fii_p_max", placeholder="2000")
+
+        elif view == "pledge":
+            ph1, ph2 = st.columns([2, 1])
+            ph1.markdown("**Pledge Monitor**")
+            ph2.button("↺ Reset", key="btn_reset_pl", on_click=_reset_pledge_cb, use_container_width=True)
+
+            pl_search = st.text_input("Search Company / Symbol", key="pl_search", placeholder="SHRIRAMFIN, VAML, THELEELA...")
+            pl_tier = st.selectbox(
+                "Pledge Risk Tier",
+                [
+                    "All Companies (With All Pledge Data)",
+                    "Any Promoter Pledge (> 0%)",
+                    "Critical Pledge (≥ 50%)",
+                    "High Risk (25% – 50%)",
+                    "Moderate (10% – 25%)",
+                    "Low Pledge (0.1% – 10%)",
+                    "Zero Pledge (0% Clean)",
+                    "High Pledge (≥25%) + Debt (D/E ≥ 1)",
+                ],
+                key="pl_tier",
+            )
+            pl_ex = st.selectbox("Exchange", ["All (NSE & BSE)", "All NSE Listed", "All BSE Listed", "NSE & BSE", "NSE", "BSE"], key="pl_ex")
+            pl_sec = st.selectbox("Sector", sectors, key="pl_sec")
+            pl_mcap = st.selectbox(
+                "Market Cap Tier",
+                ["All Caps", "MCap >= ₹500 Cr (Liquid)", "Large Cap (> ₹20,000 Cr)", "Mid Cap (₹5,000 – ₹20,000 Cr)", "Small Cap (₹500 – ₹5,000 Cr)", "Micro Cap (< ₹500 Cr)"],
+                key="pl_mcap",
+            )
+            st.markdown("**Pledge & Promoter Ranges**")
+            pc1, pc2 = st.columns(2)
+            pl_pct_min = pc1.number_input("Min Pledged %", step=5.0, key="pl_pct_min", placeholder="5")
+            pl_pct_max = pc2.number_input("Max Pledged %", step=5.0, key="pl_pct_max", placeholder="100")
+            pl_prom_min = pc1.number_input("Min Prom %", step=5.0, key="pl_prom_min", placeholder="30")
+            pl_val_min = pc2.number_input("Min Pledge Cr", step=50.0, key="pl_val_min", placeholder="50")
+            pl_p_min = pc1.number_input("Min Price ₹", step=10.0, key="pl_p_min", placeholder="50")
+            pl_p_max = pc2.number_input("Max Price ₹", step=10.0, key="pl_p_max", placeholder="2000")
 
         elif view == "deepdive":
             st.markdown("**Company Selection**")
@@ -1113,6 +1188,154 @@ def main() -> None:
                 "promoterChange3MPct": st.column_config.NumberColumn("Prom 3M Δ", format="%.2f%%"),
                 "insuranceHoldingPct": st.column_config.NumberColumn("Ins %", format="%.2f%%"),
                 "roce": st.column_config.NumberColumn("ROCE %", format="%.2f%%"),
+            },
+        )
+
+    # =========================================================================
+    # VIEW: PROMOTER PLEDGE & ENCUMBRANCE MONITOR
+    # =========================================================================
+    elif view == "pledge":
+        st.caption(
+            "Tracks Pledged % of Promoter Stake, Pledged % of Total Equity, Unpledged Promoter Stake %, estimated Pledged Value (₹ Cr), Debt/Equity stress, and 3M/6M Promoter changes across every NSE & BSE equity."
+        )
+        df_pl = filter_exchange(df_raw, pl_ex)
+        df_pl = filter_mcap(df_pl, pl_mcap)
+        if pl_sec != "All Sectors":
+            df_pl = df_pl[df_pl["sector"] == pl_sec]
+        if pl_search.strip():
+            q = pl_search.strip().lower()
+            df_pl = df_pl[
+                df_pl["primarySymbol"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_pl["nseSymbol"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_pl["bseSymbol"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_pl["bseCode"].fillna("").astype(str).str.lower().str.contains(q, regex=False)
+                | df_pl["name"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_pl["isin"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_pl["industry"].fillna("").str.lower().str.contains(q, regex=False)
+            ]
+
+        p_col = df_pl["promoterPledgedOfHoldingPct"]
+        if pl_tier == "Any Promoter Pledge (> 0%)":
+            df_pl = df_pl[p_col > 0]
+        elif pl_tier == "Critical Pledge (≥ 50%)":
+            df_pl = df_pl[p_col >= 50]
+        elif pl_tier == "High Risk (25% – 50%)":
+            df_pl = df_pl[(p_col >= 25) & (p_col < 50)]
+        elif pl_tier == "Moderate (10% – 25%)":
+            df_pl = df_pl[(p_col >= 10) & (p_col < 25)]
+        elif pl_tier == "Low Pledge (0.1% – 10%)":
+            df_pl = df_pl[(p_col > 0) & (p_col < 10)]
+        elif pl_tier == "Zero Pledge (0% Clean)":
+            df_pl = df_pl[(p_col == 0) & (df_pl["promoterHoldingPct"] > 0)]
+        elif pl_tier == "High Pledge (≥25%) + Debt (D/E ≥ 1)":
+            df_pl = df_pl[(p_col >= 25) & (df_pl["debtToEquity"] >= 1.0)]
+
+        if pl_pct_min is not None:
+            df_pl = df_pl[df_pl["promoterPledgedOfHoldingPct"] >= pl_pct_min]
+        if pl_pct_max is not None:
+            df_pl = df_pl[df_pl["promoterPledgedOfHoldingPct"] <= pl_pct_max]
+        if pl_prom_min is not None:
+            df_pl = df_pl[df_pl["promoterHoldingPct"] >= pl_prom_min]
+        if pl_val_min is not None:
+            df_pl = df_pl[df_pl["pledgedValueCr"] >= pl_val_min]
+        if pl_p_min is not None:
+            df_pl = df_pl[df_pl["price"] >= pl_p_min]
+        if pl_p_max is not None:
+            df_pl = df_pl[df_pl["price"] <= pl_p_max]
+
+        with_prom_cnt = int(df_pl["promoterHoldingPct"].notna().sum())
+        clean_cnt = int(((df_pl["promoterHoldingPct"] > 0) & (df_pl["promoterPledgedOfHoldingPct"] == 0)).sum())
+        any_cnt = int((df_pl["promoterPledgedOfHoldingPct"] > 0).sum())
+        crit_cnt = int((df_pl["promoterPledgedOfHoldingPct"] >= 50).sum())
+        tot_pled_cr = float(df_pl["pledgedValueCr"].fillna(0.0).sum())
+
+        pk1, pk2, pk3, pk4, pk5 = st.columns(5)
+        pk1.metric("Matching Companies", f"{len(df_pl):,}", f"{with_prom_cnt:,} with promoter data")
+        pk2.metric("Clean 0% Pledged", f"{clean_cnt:,}")
+        pk3.metric("Any Pledge (>0%)", f"{any_cnt:,}")
+        pk4.metric("Critical Risk (≥50%)", f"{crit_cnt:,}")
+        pk5.metric("Est. Pledged Value", fmt_cr(tot_pled_cr))
+
+        pl_pos = df_pl[df_pl["promoterPledgedOfHoldingPct"] > 0]
+        pl_liq = pl_pos[(pl_pos["marketCapCr"].isna()) | (pl_pos["marketCapCr"] >= 500)]
+        if len(pl_liq) < 5:
+            pl_liq = pl_pos
+
+        cp1, cp2 = st.columns(2)
+        with cp1:
+            st.subheader("🚨 Highest Pledged % of Promoter Stake")
+            top_pct = pl_liq.sort_values(["promoterPledgedOfHoldingPct", "marketCapCr"], ascending=[False, False]).head(5)
+            for _, r in top_pct.iterrows():
+                pv_txt = fmt_cr(r["pledgedValueCr"])
+                de_txt = _fnum(r["debtToEquity"])
+                st.markdown(
+                    f"""<div class="sig-card-box">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <strong>{_txt(r['primarySymbol'])} — {_txt(r['name'])}</strong>
+                      <span class="pill-sell">{float(r['promoterPledgedOfHoldingPct']):.1f}% Pledged</span>
+                    </div>
+                    <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+                      {_txt(r['exchange'])} · MCap {fmt_cr(r['marketCapCr'])} · Prom {_fnum(r['promoterHoldingPct'], '%')} · Pledged Val {pv_txt} · D/E {de_txt}
+                    </div></div>""",
+                    unsafe_allow_html=True,
+                )
+
+        with cp2:
+            st.subheader("💰 Largest Pledged Market Value (₹ Cr)")
+            top_val = pl_pos[pl_pos["pledgedValueCr"] > 0].sort_values("pledgedValueCr", ascending=False).head(5)
+            for _, r in top_val.iterrows():
+                pv_txt = fmt_cr(r["pledgedValueCr"])
+                de_txt = _fnum(r["debtToEquity"])
+                st.markdown(
+                    f"""<div class="sig-card-box">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <strong>{_txt(r['primarySymbol'])} — {_txt(r['name'])}</strong>
+                      <span class="pill-sell">{pv_txt}</span>
+                    </div>
+                    <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+                      {_txt(r['exchange'])} · MCap {fmt_cr(r['marketCapCr'])} · Prom {_fnum(r['promoterHoldingPct'], '%')} · Pledged {_fnum(r['promoterPledgedOfHoldingPct'], '%')} · D/E {de_txt}
+                    </div></div>""",
+                    unsafe_allow_html=True,
+                )
+
+        df_pl_sorted = df_pl.sort_values(["promoterPledgedOfHoldingPct", "marketCapCr"], ascending=[False, False], na_position="last")
+        pt1, pt2 = st.columns([5, 1.5])
+        pt1.subheader(f"All Companies Promoter Pledge Data ({len(df_pl_sorted):,})")
+        pt2.download_button(
+            "⬇ Export Pledge CSV",
+            data=df_pl_sorted.to_csv(index=False).encode("utf-8"),
+            file_name=f"india_promoter_pledge_data_{len(df_pl_sorted)}.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+
+        pl_cols = [
+            "primarySymbol", "name", "exchange", "marketCapCr", "price",
+            "promoterHoldingPct", "promoterPledgedOfHoldingPct", "promoterPledgedTotalPct",
+            "unpledgedPromoterPct", "pledgedValueCr", "promoterChange3MPct", "promoterChange6MPct",
+            "debtToEquity", "roce", "pledgeRiskTier",
+        ]
+        st.dataframe(
+            df_pl_sorted[pl_cols],
+            use_container_width=True,
+            height=500,
+            hide_index=True,
+            column_config={
+                "primarySymbol": "Symbol",
+                "name": "Company",
+                "exchange": "Exchange",
+                "marketCapCr": st.column_config.NumberColumn("MCap (Cr)", format="₹%.0f"),
+                "price": st.column_config.NumberColumn("Price (₹)", format="₹%.2f"),
+                "promoterHoldingPct": st.column_config.NumberColumn("Prom %", format="%.2f%%"),
+                "promoterPledgedOfHoldingPct": st.column_config.NumberColumn("Pledged (% Prom)", format="%.2f%%"),
+                "promoterPledgedTotalPct": st.column_config.NumberColumn("Pledged (% Tot Eq)", format="%.2f%%"),
+                "unpledgedPromoterPct": st.column_config.NumberColumn("Unpledged %", format="%.2f%%"),
+                "pledgedValueCr": st.column_config.NumberColumn("Pledged Val (Cr)", format="₹%.0f"),
+                "promoterChange3MPct": st.column_config.NumberColumn("Prom 3M Δ", format="%.2f%%"),
+                "promoterChange6MPct": st.column_config.NumberColumn("Prom 6M Δ", format="%.2f%%"),
+                "debtToEquity": st.column_config.NumberColumn("D/E", format="%.2f"),
+                "roce": st.column_config.NumberColumn("ROCE %", format="%.2f%%"),
+                "pledgeRiskTier": "Risk Tier",
             },
         )
 
