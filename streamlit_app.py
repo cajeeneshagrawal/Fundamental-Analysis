@@ -1233,6 +1233,7 @@ def _reset_predict_cb() -> None:
     st.session_state["pred_sec"] = "All Sectors"
     st.session_state["pred_mcap"] = "MCap >= ₹500 Cr (Liquid)"
     st.session_state["pred_peer_b"] = "Auto: #1 Sector Top Peer"
+    st.session_state.pop("pred_focus_id", None)
     for k in ("pred_min_beats", "pred_max_pledge", "pred_min_inst", "pred_min_roce", "pred_p_min", "pred_p_max"):
         st.session_state[k] = None
 
@@ -2569,39 +2570,25 @@ def main() -> None:
                 lambda r: f"{r['primarySymbol']} — {r['name']} ({r['predAction']} · {int(r['predScore'])}/100)", axis=1
             ).tolist()
             pick_ids = df_p_sorted["id"].tolist()
+            pick_map = dict(zip(pick_ids, pick_opts))
 
             buys_sub = df_p_sorted[df_p_sorted["predAction"].isin(["STRONG BUY", "BUY"])]
             sells_sub = df_p_sorted[df_p_sorted["predAction"].isin(["SELL", "STRONG SELL"])].sort_values(["predScore", "failCount"], ascending=[True, False])
             top_buy_id = buys_sub.iloc[0]["id"] if not buys_sub.empty else pick_ids[0]
             top_sell_id = sells_sub.iloc[0]["id"] if not sells_sub.empty else pick_ids[-1]
 
-            if st.session_state.get("pred_focus_id") not in pick_ids:
+            if st.session_state.get("pred_focus_id") not in pick_map:
                 st.session_state["pred_focus_id"] = top_buy_id
 
             def _set_focus_id(fid: str) -> None:
                 st.session_state["pred_focus_id"] = fid
-                for idx_i, pid in enumerate(pick_ids):
-                    if pid == fid:
-                        st.session_state["pred_pick_idx"] = idx_i
-                        break
-
-            def _on_pick_change() -> None:
-                i = st.session_state.get("pred_pick_idx", 0)
-                if 0 <= i < len(pick_ids):
-                    st.session_state["pred_focus_id"] = pick_ids[i]
-
-            cur_focus_idx = pick_ids.index(st.session_state["pred_focus_id"]) if st.session_state.get("pred_focus_id") in pick_ids else 0
-            st.session_state.setdefault("pred_pick_idx", cur_focus_idx)
-            if st.session_state["pred_pick_idx"] != cur_focus_idx:
-                st.session_state["pred_pick_idx"] = cur_focus_idx
 
             sel_c1, sel_c2, sel_c3, sel_c4 = st.columns([2.8, 1.8, 0.9, 0.9])
             sel_c1.selectbox(
                 "Inspect Stock A (Comparative Rationale)",
-                range(len(pick_opts)),
-                key="pred_pick_idx",
-                format_func=lambda i: pick_opts[i],
-                on_change=_on_pick_change,
+                pick_ids,
+                key="pred_focus_id",
+                format_func=lambda pid: pick_map.get(pid, str(pid)),
             )
             peer_choices = ["Auto: #1 Sector Top Peer"] + sorted([str(s) for s in pred_all_df["primarySymbol"].dropna().unique()])
             peer_pick = sel_c2.selectbox("Compare vs Peer Stock B", peer_choices, key="pred_peer_b")
@@ -2610,7 +2597,10 @@ def main() -> None:
             sel_c4.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
             sel_c4.button("⚠️ Top Sell", use_container_width=True, on_click=_set_focus_id, args=(top_sell_id,))
 
-            stock_a = pred_details[pick_ids[st.session_state["pred_pick_idx"]]]
+            cur_fid = st.session_state.get("pred_focus_id")
+            if cur_fid not in pred_details:
+                cur_fid = top_buy_id
+            stock_a = pred_details[cur_fid]
             stock_b = None
             if peer_pick != "Auto: #1 Sector Top Peer":
                 m_b = pred_all_df[pred_all_df["primarySymbol"] == peer_pick]
