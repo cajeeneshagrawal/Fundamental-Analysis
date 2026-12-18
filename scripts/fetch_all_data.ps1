@@ -161,7 +161,19 @@ function Get-OrCreateRec {
         promoterPledgedTotalPct = $null
         promoterPledgedOfHoldingPct = $null
         fiiHoldingPct = $null
+        fiiChange3MPct = $null
+        fiiChange6MPct = $null
         diiHoldingPct = $null
+        diiChange3MPct = $null
+        diiChange6MPct = $null
+        instChange3MPct = $null
+        instChange6MPct = $null
+        mfHoldingPct = $null
+        mfChange3MPct = $null
+        mfChange6MPct = $null
+        promoterChange3MPct = $null
+        promoterChange6MPct = $null
+        insuranceHoldingPct = $null
         retailHoldingPct = $null
         dividendYieldPct = $null
         sources = (New-Object 'System.Collections.Generic.List[string]')
@@ -440,7 +452,7 @@ try {
     $ttMatched = 0
 
     while ($offset -lt $totalExpected) {
-        $ttPayload = "{`"match`":{},`"sortBy`":`"mrktCapf`",`"sortOrder`":-1,`"project`":[`"subindustry`",`"mrktCapf`",`"lastPrice`",`"incEps`",`"rvng`",`"5YrevChg`",`"epsg`",`"ebitg`",`"roe`",`"roce`",`"dbtEqt`",`"aopm`",`"pftMrg`",`"apef`",`"ttmPe`",`"pbr`",`"bookValue`",`"cafFcf`",`"cafCfoa`",`"cafCexp`",`"strown`",`"promShrPled`",`"forInstHldng`",`"domInstHldng`",`"retailHolding`",`"divDps`",`"expenseRatio`"],`"offset`":$offset,`"count`":$pageSize}"
+        $ttPayload = "{`"match`":{},`"sortBy`":`"mrktCapf`",`"sortOrder`":-1,`"project`":[`"subindustry`",`"mrktCapf`",`"lastPrice`",`"incEps`",`"rvng`",`"5YrevChg`",`"epsg`",`"ebitg`",`"roe`",`"roce`",`"dbtEqt`",`"aopm`",`"pftMrg`",`"apef`",`"ttmPe`",`"pbr`",`"bookValue`",`"cafFcf`",`"cafCfoa`",`"cafCexp`",`"strown`",`"strown3`",`"chPromHldng6M`",`"promShrPled`",`"forInstHldng`",`"forInstHldng3M`",`"forInstHldng6M`",`"domInstHldng`",`"domInstHldng3M`",`"domInstHldng6M`",`"instown`",`"instown3`",`"chMutHldng6M`",`"insHolding`",`"retailHolding`",`"divDps`",`"expenseRatio`"],`"offset`":$offset,`"count`":$pageSize}"
         $ttJson = Invoke-HttpPostJson -Url "https://api.tickertape.in/screener/query" -JsonBody $ttPayload
         $parsed = $script:JS.DeserializeObject($ttJson)
         $dataObj = $parsed["data"]
@@ -532,8 +544,32 @@ try {
                 }
             }
 
+            $fii3 = if ($ar.ContainsKey("forInstHldng3M")) { ConvertTo-Num $ar["forInstHldng3M"] 2 } else { $null }
+            $fii6 = if ($ar.ContainsKey("forInstHldng6M")) { ConvertTo-Num $ar["forInstHldng6M"] 2 } else { $null }
+            $dii3 = if ($ar.ContainsKey("domInstHldng3M")) { ConvertTo-Num $ar["domInstHldng3M"] 2 } else { $null }
+            $dii6 = if ($ar.ContainsKey("domInstHldng6M")) { ConvertTo-Num $ar["domInstHldng6M"] 2 } else { $null }
             if ($ar.ContainsKey("forInstHldng")) { $rec["fiiHoldingPct"] = ConvertTo-Num $ar["forInstHldng"] 2 }
+            if ($null -ne $fii3) { $rec["fiiChange3MPct"] = $fii3 }
+            if ($null -ne $fii6) { $rec["fiiChange6MPct"] = $fii6 }
             if ($ar.ContainsKey("domInstHldng")) { $rec["diiHoldingPct"] = ConvertTo-Num $ar["domInstHldng"] 2 }
+            if ($null -ne $dii3) { $rec["diiChange3MPct"] = $dii3 }
+            if ($null -ne $dii6) { $rec["diiChange6MPct"] = $dii6 }
+            if ($null -ne $fii3 -or $null -ne $dii3) {
+                $vFii3 = if ($null -ne $fii3) { [double]$fii3 } else { 0.0 }
+                $vDii3 = if ($null -ne $dii3) { [double]$dii3 } else { 0.0 }
+                $rec["instChange3MPct"] = [Math]::Round($vFii3 + $vDii3, 2)
+            }
+            if ($null -ne $fii6 -or $null -ne $dii6) {
+                $vFii6 = if ($null -ne $fii6) { [double]$fii6 } else { 0.0 }
+                $vDii6 = if ($null -ne $dii6) { [double]$dii6 } else { 0.0 }
+                $rec["instChange6MPct"] = [Math]::Round($vFii6 + $vDii6, 2)
+            }
+            if ($ar.ContainsKey("instown")) { $rec["mfHoldingPct"] = ConvertTo-Num $ar["instown"] 2 }
+            if ($ar.ContainsKey("instown3")) { $rec["mfChange3MPct"] = ConvertTo-Num $ar["instown3"] 2 }
+            if ($ar.ContainsKey("chMutHldng6M")) { $rec["mfChange6MPct"] = ConvertTo-Num $ar["chMutHldng6M"] 2 }
+            if ($ar.ContainsKey("strown3")) { $rec["promoterChange3MPct"] = ConvertTo-Num $ar["strown3"] 2 }
+            if ($ar.ContainsKey("chPromHldng6M")) { $rec["promoterChange6MPct"] = ConvertTo-Num $ar["chPromHldng6M"] 2 }
+            if ($ar.ContainsKey("insHolding")) { $rec["insuranceHoldingPct"] = ConvertTo-Num $ar["insHolding"] 2 }
             if ($ar.ContainsKey("retailHolding")) { $rec["retailHoldingPct"] = ConvertTo-Num $ar["retailHolding"] 2 }
             if ($ar.ContainsKey("divDps")) { $rec["dividendYieldPct"] = ConvertTo-Num $ar["divDps"] 2 }
 
@@ -597,8 +633,10 @@ $csvCols = @(
     "primarySymbol","name","isin","exchange","nseSymbol","bseCode","bseSymbol","bseGroup","sector","industry",
     "price","changePct","marketCapCr","eps","revenueGrowth1Y","revenueGrowth5Y","netProfitGrowth1Y","epsGrowth1Y",
     "roe","roce","roic","debtToEquity","opmEbitdaPct","opmEbitPct","netProfitMarginPct","peRatio","pbRatio",
-    "bookValuePerShare","freeCashFlowCr","operatingCashFlowCr","capexCr","promoterHoldingPct",
-    "promoterPledgedOfHoldingPct","promoterPledgedTotalPct","fiiHoldingPct","diiHoldingPct","retailHoldingPct","dividendYieldPct","volume","turnoverCr"
+    "bookValuePerShare","freeCashFlowCr","operatingCashFlowCr","capexCr","promoterHoldingPct","promoterChange3MPct","promoterChange6MPct",
+    "promoterPledgedOfHoldingPct","promoterPledgedTotalPct","fiiHoldingPct","fiiChange3MPct","fiiChange6MPct",
+    "diiHoldingPct","diiChange3MPct","diiChange6MPct","instChange3MPct","instChange6MPct",
+    "mfHoldingPct","mfChange3MPct","mfChange6MPct","insuranceHoldingPct","retailHoldingPct","dividendYieldPct","volume","turnoverCr"
 )
 $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine(($csvCols -join ","))

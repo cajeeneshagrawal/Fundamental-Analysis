@@ -358,8 +358,10 @@ function Sync-LivePrices {
             "primarySymbol","name","isin","exchange","nseSymbol","bseCode","bseSymbol","bseGroup","sector","industry",
             "price","changePct","marketCapCr","eps","revenueGrowth1Y","revenueGrowth5Y","netProfitGrowth1Y","epsGrowth1Y",
             "roe","roce","roic","debtToEquity","opmEbitdaPct","opmEbitPct","netProfitMarginPct","peRatio","pbRatio",
-            "bookValuePerShare","freeCashFlowCr","operatingCashFlowCr","capexCr","promoterHoldingPct",
-            "promoterPledgedOfHoldingPct","promoterPledgedTotalPct","fiiHoldingPct","diiHoldingPct","retailHoldingPct","dividendYieldPct","volume","turnoverCr"
+            "bookValuePerShare","freeCashFlowCr","operatingCashFlowCr","capexCr","promoterHoldingPct","promoterChange3MPct","promoterChange6MPct",
+            "promoterPledgedOfHoldingPct","promoterPledgedTotalPct","fiiHoldingPct","fiiChange3MPct","fiiChange6MPct",
+            "diiHoldingPct","diiChange3MPct","diiChange6MPct","instChange3MPct","instChange6MPct",
+            "mfHoldingPct","mfChange3MPct","mfChange6MPct","insuranceHoldingPct","retailHoldingPct","dividendYieldPct","volume","turnoverCr"
         )
         $sb = New-Object System.Text.StringBuilder
         [void]$sb.AppendLine(($csvCols -join ","))
