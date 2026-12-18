@@ -29,8 +29,10 @@ CSV_COLS = [
     "roe", "roce", "roic", "debtToEquity", "opmEbitdaPct", "opmEbitPct",
     "netProfitMarginPct", "peRatio", "pbRatio", "bookValuePerShare",
     "freeCashFlowCr", "operatingCashFlowCr", "capexCr", "promoterHoldingPct",
-    "promoterPledgedOfHoldingPct", "promoterPledgedTotalPct", "fiiHoldingPct",
-    "diiHoldingPct", "retailHoldingPct", "dividendYieldPct", "volume", "turnoverCr",
+    "promoterChange3MPct", "promoterChange6MPct", "promoterPledgedOfHoldingPct", "promoterPledgedTotalPct",
+    "fiiHoldingPct", "fiiChange3MPct", "fiiChange6MPct", "diiHoldingPct", "diiChange3MPct", "diiChange6MPct",
+    "instChange3MPct", "instChange6MPct", "mfHoldingPct", "mfChange3MPct", "mfChange6MPct",
+    "insuranceHoldingPct", "retailHoldingPct", "dividendYieldPct", "volume", "turnoverCr",
 ]
 
 
@@ -346,8 +348,10 @@ def extract_all(out_dir: Optional[Path] = None) -> Dict[str, Any]:
         "subindustry", "mrktCapf", "lastPrice", "incEps", "rvng", "5YrevChg",
         "epsg", "ebitg", "roe", "roce", "dbtEqt", "aopm", "pftMrg", "apef",
         "ttmPe", "pbr", "bookValue", "cafFcf", "cafCfoa", "cafCexp", "strown",
-        "promShrPled", "forInstHldng", "domInstHldng", "retailHolding", "divDps",
-        "expenseRatio",
+        "strown3", "chPromHldng6M", "promShrPled", "forInstHldng", "forInstHldng3M",
+        "forInstHldng6M", "domInstHldng", "domInstHldng3M", "domInstHldng6M",
+        "instown", "instown3", "chMutHldng6M", "insHolding", "retailHolding",
+        "divDps", "expenseRatio",
     ]
     try:
         offset, page_size, total_expected = 0, 1000, 10000
@@ -409,12 +413,21 @@ def extract_all(out_dir: Optional[Path] = None) -> Dict[str, Any]:
                     ("roce", "roce"), ("dbtEqt", "debtToEquity"), ("aopm", "opmEbitdaPct"),
                     ("pftMrg", "netProfitMarginPct"), ("cafFcf", "freeCashFlowCr"),
                     ("cafCfoa", "operatingCashFlowCr"), ("cafCexp", "capexCr"),
-                    ("forInstHldng", "fiiHoldingPct"), ("domInstHldng", "diiHoldingPct"),
-                    ("retailHolding", "retailHoldingPct"), ("divDps", "dividendYieldPct"),
+                    ("strown3", "promoterChange3MPct"), ("chPromHldng6M", "promoterChange6MPct"),
+                    ("forInstHldng", "fiiHoldingPct"), ("forInstHldng3M", "fiiChange3MPct"), ("forInstHldng6M", "fiiChange6MPct"),
+                    ("domInstHldng", "diiHoldingPct"), ("domInstHldng3M", "diiChange3MPct"), ("domInstHldng6M", "diiChange6MPct"),
+                    ("instown", "mfHoldingPct"), ("instown3", "mfChange3MPct"), ("chMutHldng6M", "mfChange6MPct"),
+                    ("insHolding", "insuranceHoldingPct"), ("retailHolding", "retailHoldingPct"), ("divDps", "dividendYieldPct"),
                 ]:
                     v = _num(ar.get(src_k), 2)
                     if v is not None:
                         rec[dst_k] = v
+                f3, d3 = rec.get("fiiChange3MPct"), rec.get("diiChange3MPct")
+                if f3 is not None or d3 is not None:
+                    rec["instChange3MPct"] = round((f3 or 0.0) + (d3 or 0.0), 2)
+                f6, d6 = rec.get("fiiChange6MPct"), rec.get("diiChange6MPct")
+                if f6 is not None or d6 is not None:
+                    rec["instChange6MPct"] = round((f6 or 0.0) + (d6 or 0.0), 2)
                 if rec["netProfitGrowth1Y"] is None and rec["epsGrowth1Y"] is not None:
                     rec["netProfitGrowth1Y"] = rec["epsGrowth1Y"]
                 pe = _num(ar.get("ttmPe"), 2)

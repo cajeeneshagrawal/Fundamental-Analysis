@@ -87,6 +87,16 @@ def load_data() -> tuple[pd.DataFrame, Dict]:
         "industry": str,
     }
     df = pd.read_csv(CSV_PATH, dtype=str_cols, encoding="utf-8-sig") if CSV_PATH.exists() else pd.DataFrame()
+    if not df.empty:
+        for col in (
+            "promoterChange3MPct", "promoterChange6MPct", "fiiChange3MPct", "fiiChange6MPct",
+            "diiChange3MPct", "diiChange6MPct", "instChange3MPct", "instChange6MPct",
+            "mfHoldingPct", "mfChange3MPct", "mfChange6MPct", "insuranceHoldingPct",
+        ):
+            if col not in df.columns:
+                df[col] = pd.NA
+            else:
+                df[col] = pd.to_numeric(df[col], errors="coerce")
     meta = json.loads(META_PATH.read_text(encoding="utf-8-sig")) if META_PATH.exists() else {}
     return df, meta
 
@@ -192,6 +202,16 @@ def _reset_signals_cb() -> None:
     st.session_state["s_dii"] = None
 
 
+def _reset_fii_cb() -> None:
+    st.session_state["fii_search"] = ""
+    st.session_state["fii_flow"] = "All Companies (With Data)"
+    st.session_state["fii_ex"] = "All (NSE & BSE)"
+    st.session_state["fii_sec"] = "All Sectors"
+    st.session_state["fii_mcap"] = "All Caps"
+    for k in ("fii_chg3m_min", "fii_chg3m_max", "dii_chg3m_min", "dii_chg3m_max", "fii_hold_min", "dii_hold_min", "fii_p_min", "fii_p_max"):
+        st.session_state[k] = None
+
+
 def _init_widget_state() -> None:
     defaults = {
         "k_search": "",
@@ -205,11 +225,20 @@ def _init_widget_state() -> None:
         "s_ex": "All (NSE & BSE)",
         "s_sec": "All Sectors",
         "s_mcap": "MCap >= ₹500 Cr (Liquid)",
+        "fii_search": "",
+        "fii_flow": "All Companies (With Data)",
+        "fii_ex": "All (NSE & BSE)",
+        "fii_sec": "All Sectors",
+        "fii_mcap": "All Caps",
         "a_thr_in": 0.0,
     }
     for k, v in defaults.items():
         st.session_state.setdefault(k, v)
-    for k in NUMERIC_KEYS + ["k_price_min", "k_price_max", "s_price_min", "s_price_max", "s_fii", "s_dii"]:
+    for k in NUMERIC_KEYS + [
+        "k_price_min", "k_price_max", "s_price_min", "s_price_max", "s_fii", "s_dii",
+        "fii_chg3m_min", "fii_chg3m_max", "dii_chg3m_min", "dii_chg3m_max",
+        "fii_hold_min", "dii_hold_min", "fii_p_min", "fii_p_max",
+    ]:
         st.session_state.setdefault(k, None)
     st.session_state.setdefault("nav_view_key", "screener")
 
@@ -342,10 +371,11 @@ def main() -> None:
     trig_cnt = sum(1 for a, ev in alert_evals if a.get("enabled", True) is not False and ev["triggered"])
 
     # Slim single-row top navigation & actions bar (zero bulky upper headers/filters)
-    nav_keys = ["screener", "signals", "deepdive", "alerts"]
+    nav_keys = ["screener", "signals", "fii", "deepdive", "alerts"]
     nav_labels = {
         "screener": "📊 Screener",
         "signals": f"🎯 Signals ({buy_cnt:,} Buy · {sell_cnt:,} Sell)",
+        "fii": "🏦 FII / DII",
         "deepdive": "🔍 Deep Dive",
         "alerts": f"🔔 Alerts ({trig_cnt} Hit)" if trig_cnt else f"🔔 Alerts ({len(alerts)})",
     }
@@ -495,6 +525,48 @@ def main() -> None:
             sf1, sf2 = st.columns(2)
             sig_fii_min = sf1.number_input("Min FII %", step=1.0, key="s_fii", placeholder="5")
             sig_dii_min = sf2.number_input("Min DII %", step=1.0, key="s_dii", placeholder="5")
+
+        elif view == "fii":
+            fh1, fh2 = st.columns([2, 1])
+            fh1.markdown("**FII / DII Flows**")
+            fh2.button("↺ Reset", key="btn_reset_fii", on_click=_reset_fii_cb, use_container_width=True)
+
+            fii_search = st.text_input("Search Company / Symbol", key="fii_search", placeholder="RELIANCE, ITC, BEL...")
+            fii_flow = st.selectbox(
+                "Institutional Flow Pattern",
+                [
+                    "All Companies (With Data)",
+                    "Both FII & DII Buying (3M Δ > 0)",
+                    "Both FII & DII Selling (3M Δ < 0)",
+                    "Strong FII Buying (3M Δ ≥ +1%)",
+                    "Sharp FII Selling (3M Δ ≤ -1%)",
+                    "Strong DII Buying (3M Δ ≥ +1%)",
+                    "Sharp DII Selling (3M Δ ≤ -1%)",
+                    "Rotation: FII Selling · DII Buying",
+                    "Rotation: FII Buying · DII Selling",
+                ],
+                key="fii_flow",
+            )
+            fii_ex = st.selectbox("Exchange", ["All (NSE & BSE)", "All NSE Listed", "All BSE Listed", "NSE & BSE", "NSE", "BSE"], key="fii_ex")
+            fii_sec = st.selectbox("Sector", sectors, key="fii_sec")
+            fii_mcap = st.selectbox(
+                "Market Cap Tier",
+                ["All Caps", "MCap >= ₹500 Cr (Liquid)", "Large Cap (> ₹20,000 Cr)", "Mid Cap (₹5,000 – ₹20,000 Cr)", "Small Cap (₹500 – ₹5,000 Cr)", "Micro Cap (< ₹500 Cr)"],
+                key="fii_mcap",
+            )
+            st.markdown("**FII / DII 3M Change (% pts)**")
+            fc1, fc2 = st.columns(2)
+            fii_chg3m_min = fc1.number_input("Min FII 3M Δ", step=0.5, key="fii_chg3m_min", placeholder="0.5")
+            fii_chg3m_max = fc2.number_input("Max FII 3M Δ", step=0.5, key="fii_chg3m_max", placeholder="5")
+            dii_chg3m_min = fc1.number_input("Min DII 3M Δ", step=0.5, key="dii_chg3m_min", placeholder="0.5")
+            dii_chg3m_max = fc2.number_input("Max DII 3M Δ", step=0.5, key="dii_chg3m_max", placeholder="5")
+
+            st.markdown("**Holding & Live Price**")
+            fc3, fc4 = st.columns(2)
+            fii_hold_min = fc3.number_input("Min FII %", step=1.0, key="fii_hold_min", placeholder="5")
+            dii_hold_min = fc4.number_input("Min DII %", step=1.0, key="dii_hold_min", placeholder="5")
+            fii_p_min = fc3.number_input("Min Price ₹", step=10.0, key="fii_p_min", placeholder="50")
+            fii_p_max = fc4.number_input("Max Price ₹", step=10.0, key="fii_p_max", placeholder="2000")
 
         elif view == "deepdive":
             st.markdown("**Company Selection**")
@@ -885,6 +957,166 @@ def main() -> None:
         )
 
     # =========================================================================
+    # VIEW: FII / DII SHAREHOLDING CHANGES
+    # =========================================================================
+    elif view == "fii":
+        st.caption(
+            "Tracks latest Quarter-over-Quarter (3M Δ) and Half-Year (6M Δ) ownership shifts (% points) across FII, DII, Mutual Funds, Insurance Firms, and Promoters for all listed NSE & BSE companies."
+        )
+        df_fii = filter_exchange(df_raw, fii_ex)
+        df_fii = filter_mcap(df_fii, fii_mcap)
+        if fii_sec != "All Sectors":
+            df_fii = df_fii[df_fii["sector"] == fii_sec]
+        if fii_search.strip():
+            q = fii_search.strip().lower()
+            df_fii = df_fii[
+                df_fii["primarySymbol"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_fii["nseSymbol"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_fii["bseSymbol"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_fii["bseCode"].fillna("").astype(str).str.lower().str.contains(q, regex=False)
+                | df_fii["name"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_fii["isin"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_fii["industry"].fillna("").str.lower().str.contains(q, regex=False)
+            ]
+
+        f3 = df_fii["fiiChange3MPct"]
+        d3 = df_fii["diiChange3MPct"]
+        if fii_flow == "Both FII & DII Buying (3M Δ > 0)":
+            df_fii = df_fii[(f3 > 0) & (d3 > 0)]
+        elif fii_flow == "Both FII & DII Selling (3M Δ < 0)":
+            df_fii = df_fii[(f3 < 0) & (d3 < 0)]
+        elif fii_flow == "Strong FII Buying (3M Δ ≥ +1%)":
+            df_fii = df_fii[f3 >= 1.0]
+        elif fii_flow == "Sharp FII Selling (3M Δ ≤ -1%)":
+            df_fii = df_fii[f3 <= -1.0]
+        elif fii_flow == "Strong DII Buying (3M Δ ≥ +1%)":
+            df_fii = df_fii[d3 >= 1.0]
+        elif fii_flow == "Sharp DII Selling (3M Δ ≤ -1%)":
+            df_fii = df_fii[d3 <= -1.0]
+        elif fii_flow == "Rotation: FII Selling · DII Buying":
+            df_fii = df_fii[(f3 < 0) & (d3 > 0)]
+        elif fii_flow == "Rotation: FII Buying · DII Selling":
+            df_fii = df_fii[(f3 > 0) & (d3 < 0)]
+
+        if fii_chg3m_min is not None:
+            df_fii = df_fii[df_fii["fiiChange3MPct"] >= fii_chg3m_min]
+        if fii_chg3m_max is not None:
+            df_fii = df_fii[df_fii["fiiChange3MPct"] <= fii_chg3m_max]
+        if dii_chg3m_min is not None:
+            df_fii = df_fii[df_fii["diiChange3MPct"] >= dii_chg3m_min]
+        if dii_chg3m_max is not None:
+            df_fii = df_fii[df_fii["diiChange3MPct"] <= dii_chg3m_max]
+        if fii_hold_min is not None:
+            df_fii = df_fii[df_fii["fiiHoldingPct"] >= fii_hold_min]
+        if dii_hold_min is not None:
+            df_fii = df_fii[df_fii["diiHoldingPct"] >= dii_hold_min]
+        if fii_p_min is not None:
+            df_fii = df_fii[df_fii["price"] >= fii_p_min]
+        if fii_p_max is not None:
+            df_fii = df_fii[df_fii["price"] <= fii_p_max]
+
+        with_data_cnt = int((df_fii["fiiChange3MPct"].notna() | df_fii["diiChange3MPct"].notna()).sum())
+        fii_up = int((df_fii["fiiChange3MPct"] > 0).sum())
+        fii_dn = int((df_fii["fiiChange3MPct"] < 0).sum())
+        dii_up = int((df_fii["diiChange3MPct"] > 0).sum())
+        dii_dn = int((df_fii["diiChange3MPct"] < 0).sum())
+        both_buy = int(((df_fii["fiiChange3MPct"] > 0) & (df_fii["diiChange3MPct"] > 0)).sum())
+        both_sell = int(((df_fii["fiiChange3MPct"] < 0) & (df_fii["diiChange3MPct"] < 0)).sum())
+
+        fk1, fk2, fk3, fk4, fk5 = st.columns(5)
+        fk1.metric("Matching Companies", f"{len(df_fii):,}", f"{with_data_cnt:,} with 3M change")
+        fk2.metric("FII Increased (3M)", f"{fii_up:,}", f"{fii_dn:,} decreased")
+        fk3.metric("DII Increased (3M)", f"{dii_up:,}", f"{dii_dn:,} decreased")
+        fk4.metric("Both FII & DII Buying", f"{both_buy:,}")
+        fk5.metric("Both FII & DII Selling", f"{both_sell:,}")
+
+        liq_pool = df_fii[df_fii["instChange3MPct"].notna() & ((df_fii["marketCapCr"].isna()) | (df_fii["marketCapCr"] >= 500))]
+        if liq_pool.empty:
+            liq_pool = df_fii[df_fii["instChange3MPct"].notna()]
+
+        c_fbuy, c_fsell = st.columns(2)
+        with c_fbuy:
+            st.subheader("🟢 Top FII + DII Accumulation (3M Combined Δ)")
+            top_fbuy = liq_pool[liq_pool["instChange3MPct"] > 0].sort_values("instChange3MPct", ascending=False).head(5)
+            for _, r in top_fbuy.iterrows():
+                f3_s = f"{float(r['fiiChange3MPct']):+.2f}%" if pd.notna(r["fiiChange3MPct"]) else "—"
+                d3_s = f"{float(r['diiChange3MPct']):+.2f}%" if pd.notna(r["diiChange3MPct"]) else "—"
+                st.markdown(
+                    f"""<div class="sig-card-box">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <strong>{_txt(r['primarySymbol'])} — {_txt(r['name'])}</strong>
+                      <span class="pill-buy">Net {float(r['instChange3MPct']):+.2f}%</span>
+                    </div>
+                    <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+                      {_txt(r['exchange'])} · MCap {fmt_cr(r['marketCapCr'])} · Price {_fnum(r['price'], prefix='₹')} · FII {_fnum(r['fiiHoldingPct'], '%')} ({f3_s}) · DII {_fnum(r['diiHoldingPct'], '%')} ({d3_s})
+                    </div></div>""",
+                    unsafe_allow_html=True,
+                )
+
+        with c_fsell:
+            st.subheader("🔴 Top FII + DII Outflows (3M Combined Δ)")
+            top_fsell = liq_pool[liq_pool["instChange3MPct"] < 0].sort_values("instChange3MPct", ascending=True).head(5)
+            for _, r in top_fsell.iterrows():
+                f3_s = f"{float(r['fiiChange3MPct']):+.2f}%" if pd.notna(r["fiiChange3MPct"]) else "—"
+                d3_s = f"{float(r['diiChange3MPct']):+.2f}%" if pd.notna(r["diiChange3MPct"]) else "—"
+                st.markdown(
+                    f"""<div class="sig-card-box">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <strong>{_txt(r['primarySymbol'])} — {_txt(r['name'])}</strong>
+                      <span class="pill-sell">Net {float(r['instChange3MPct']):+.2f}%</span>
+                    </div>
+                    <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+                      {_txt(r['exchange'])} · MCap {fmt_cr(r['marketCapCr'])} · Price {_fnum(r['price'], prefix='₹')} · FII {_fnum(r['fiiHoldingPct'], '%')} ({f3_s}) · DII {_fnum(r['diiHoldingPct'], '%')} ({d3_s})
+                    </div></div>""",
+                    unsafe_allow_html=True,
+                )
+
+        df_fii_sorted = df_fii.sort_values(["instChange3MPct", "marketCapCr"], ascending=[False, False], na_position="last")
+        ft1, ft2 = st.columns([5, 1.5])
+        ft1.subheader(f"All Companies FII & DII Shareholding Changes ({len(df_fii_sorted):,})")
+        ft2.download_button(
+            "⬇ Export FII/DII CSV",
+            data=df_fii_sorted.to_csv(index=False).encode("utf-8"),
+            file_name=f"india_fii_dii_changes_{len(df_fii_sorted)}.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+
+        fii_cols = [
+            "primarySymbol", "name", "exchange", "marketCapCr", "price",
+            "fiiHoldingPct", "fiiChange3MPct", "fiiChange6MPct",
+            "diiHoldingPct", "diiChange3MPct", "diiChange6MPct",
+            "instChange3MPct", "mfHoldingPct", "mfChange3MPct",
+            "promoterHoldingPct", "promoterChange3MPct", "insuranceHoldingPct", "roce",
+        ]
+        st.dataframe(
+            df_fii_sorted[fii_cols],
+            use_container_width=True,
+            height=500,
+            hide_index=True,
+            column_config={
+                "primarySymbol": "Symbol",
+                "name": "Company",
+                "exchange": "Exchange",
+                "marketCapCr": st.column_config.NumberColumn("MCap (Cr)", format="₹%.0f"),
+                "price": st.column_config.NumberColumn("Price (₹)", format="₹%.2f"),
+                "fiiHoldingPct": st.column_config.NumberColumn("FII %", format="%.2f%%"),
+                "fiiChange3MPct": st.column_config.NumberColumn("FII 3M Δ", format="%.2f%%"),
+                "fiiChange6MPct": st.column_config.NumberColumn("FII 6M Δ", format="%.2f%%"),
+                "diiHoldingPct": st.column_config.NumberColumn("DII %", format="%.2f%%"),
+                "diiChange3MPct": st.column_config.NumberColumn("DII 3M Δ", format="%.2f%%"),
+                "diiChange6MPct": st.column_config.NumberColumn("DII 6M Δ", format="%.2f%%"),
+                "instChange3MPct": st.column_config.NumberColumn("FII+DII 3M Δ", format="%.2f%%"),
+                "mfHoldingPct": st.column_config.NumberColumn("MF %", format="%.2f%%"),
+                "mfChange3MPct": st.column_config.NumberColumn("MF 3M Δ", format="%.2f%%"),
+                "promoterHoldingPct": st.column_config.NumberColumn("Prom %", format="%.2f%%"),
+                "promoterChange3MPct": st.column_config.NumberColumn("Prom 3M Δ", format="%.2f%%"),
+                "insuranceHoldingPct": st.column_config.NumberColumn("Ins %", format="%.2f%%"),
+                "roce": st.column_config.NumberColumn("ROCE %", format="%.2f%%"),
+            },
+        )
+
+    # =========================================================================
     # VIEW 3: COMPANY DEEP DIVE
     # =========================================================================
     elif view == "deepdive":
@@ -926,6 +1158,11 @@ def main() -> None:
         m10.metric("Free Cash Flow", fmt_cr(co["freeCashFlowCr"]))
         m11.metric("Promoter Holding", _fnum(co["promoterHoldingPct"], "%"))
         m12.metric("Promoter Pledged", _fnum(co["promoterPledgedOfHoldingPct"], "%"))
+        m13, m14, m15, m16 = st.columns(4)
+        m13.metric("FII Holding", _fnum(co["fiiHoldingPct"], "%"), f"{float(co['fiiChange3MPct']):+.2f}% (3M)" if pd.notna(co.get("fiiChange3MPct")) else None)
+        m14.metric("DII Holding", _fnum(co["diiHoldingPct"], "%"), f"{float(co['diiChange3MPct']):+.2f}% (3M)" if pd.notna(co.get("diiChange3MPct")) else None)
+        m15.metric("Mutual Fund %", _fnum(co.get("mfHoldingPct"), "%"), f"{float(co['mfChange3MPct']):+.2f}% (3M)" if pd.notna(co.get("mfChange3MPct")) else None)
+        m16.metric("FII + DII 3M Δ", f"{float(co['instChange3MPct']):+.2f}%" if pd.notna(co.get("instChange3MPct")) else "—")
 
         sym_for_fetch = str(co["nseSymbol"] if pd.notna(co["nseSymbol"]) and str(co["nseSymbol"]).strip() else (co["bseSymbol"] if pd.notna(co["bseSymbol"]) else co["primarySymbol"]))
         bse_for_fetch = str(co["bseCode"]) if pd.notna(co["bseCode"]) else ""
