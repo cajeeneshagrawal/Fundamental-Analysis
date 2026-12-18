@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>India NSE &amp; BSE Equity Fundamentals Dashboard</title>
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=9" />
 </head>
 <body>
   <div class="app-shell">
@@ -300,6 +300,85 @@
           </div>
         </div>
 
+        <!-- Promoter Pledge Filters -->
+        <div id="sidebar-pledge" class="hidden">
+          <div class="sidebar-head">
+            <div>
+              <h3>Pledge Monitor</h3>
+              <span class="muted">All shares encumbrance</span>
+            </div>
+            <button id="btn-reset-pledge" class="btn btn-ghost btn-sm">↺ Reset</button>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-stack">
+              <div class="field">
+                <label for="pl-search">Search Company / Symbol</label>
+                <input id="pl-search" type="text" placeholder="THELEELA, SUNDROP, ITC..." />
+              </div>
+              <div class="field">
+                <label for="pl-tier">Pledge Risk Tier</label>
+                <select id="pl-tier">
+                  <option value="ALL">All Companies (With All Pledge Data)</option>
+                  <option value="PLEDGED_ANY">Any Promoter Pledge (&gt; 0%)</option>
+                  <option value="CRITICAL">Critical Pledge (≥ 50%)</option>
+                  <option value="HIGH">High Risk (25% – 50%)</option>
+                  <option value="MODERATE">Moderate (10% – 25%)</option>
+                  <option value="LOW">Low Pledge (0.1% – 10%)</option>
+                  <option value="CLEAN">Zero Pledge (0% Clean)</option>
+                  <option value="DOUBLE_RISK">High Pledge (≥25%) + Debt (D/E ≥ 1)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="pl-exchange">Exchange</label>
+                <select id="pl-exchange">
+                  <option value="ALL">All (NSE &amp; BSE)</option>
+                  <option value="NSE_ALL">All NSE Listed</option>
+                  <option value="BSE_ALL">All BSE Listed</option>
+                  <option value="NSE & BSE">Dual Listed (NSE &amp; BSE)</option>
+                  <option value="NSE">NSE Exclusive</option>
+                  <option value="BSE">BSE Exclusive</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="pl-sector">Sector</label>
+                <select id="pl-sector">
+                  <option value="ALL">All Sectors</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="pl-mcap">Market Cap Tier</label>
+                <select id="pl-mcap">
+                  <option value="ALL">All Caps</option>
+                  <option value="GT500">MCap ≥ ₹500 Cr (Liquid)</option>
+                  <option value="LARGE">Large Cap (&gt; ₹20,000 Cr)</option>
+                  <option value="MID">Mid Cap (₹5,000 – ₹20,000 Cr)</option>
+                  <option value="SMALL">Small Cap (₹500 – ₹5,000 Cr)</option>
+                  <option value="MICRO">Micro Cap (&lt; ₹500 Cr)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-label">Pledge &amp; Promoter Ranges</div>
+            <div class="num-grid">
+              <div class="num-field"><label>Min Pledged %</label><input id="pl-pct-min" type="number" step="any" placeholder="5" /></div>
+              <div class="num-field"><label>Max Pledged %</label><input id="pl-pct-max" type="number" step="any" placeholder="100" /></div>
+              <div class="num-field"><label>Min Prom %</label><input id="pl-prom-min" type="number" step="any" placeholder="30" /></div>
+              <div class="num-field"><label>Min Pledge Cr</label><input id="pl-val-min" type="number" step="any" placeholder="50" /></div>
+              <div class="num-field"><label>Min Price ₹</label><input id="pl-price-min" type="number" step="any" placeholder="50" /></div>
+              <div class="num-field"><label>Max Price ₹</label><input id="pl-price-max" type="number" step="any" placeholder="2000" /></div>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <button id="btn-export-pledge" class="btn btn-secondary" style="width:100%;justify-content:center;">
+              ⬇ Export Pledge CSV
+            </button>
+          </div>
+        </div>
+
         <!-- Watchlist Alerts Filters & Creator -->
         <div id="sidebar-alerts" class="hidden">
           <div class="sidebar-head">
@@ -395,6 +474,9 @@
             </button>
             <button id="nav-tab-fii" class="main-tab" data-view="fii">
               🏦 FII / DII
+            </button>
+            <button id="nav-tab-pledge" class="main-tab" data-view="pledge">
+              🔒 Pledge
             </button>
             <button id="nav-tab-alerts" class="main-tab" data-view="alerts">
               🔔 Alerts
@@ -831,6 +913,108 @@
         </div>
       </section>
     </div>
+
+    <!-- Promoter Pledge Data View (All Shares) -->
+    <div id="view-pledge" class="hidden">
+      <section class="panel signal-banner">
+        <div>
+          <h3>Promoter Share Pledging &amp; Encumbrance Monitor (All Listed Shares)</h3>
+          <p class="muted">
+            Tracks <strong>Pledged % of Promoter Stake</strong>, <strong>Pledged % of Total Equity</strong>, <strong>Unpledged Promoter Stake %</strong>, estimated <strong>Pledged Value (₹ Cr)</strong>, Debt/Equity stress, and 3M/6M Promoter changes across every NSE &amp; BSE equity. Click any row for multi-quarter pledging history.
+          </p>
+        </div>
+      </section>
+
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-title">Matching Companies</div>
+          <div class="kpi-value" id="pl-kpi-total">—</div>
+          <div class="kpi-sub" id="pl-kpi-withprom">With promoter data</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Clean 0% Pledged</div>
+          <div class="kpi-value pos" id="pl-kpi-clean">—</div>
+          <div class="kpi-sub">Zero promoter encumbrance</div>
+        </div>
+        <div class="kpi-card sig-card" id="pl-card-any" data-pl-tier="PLEDGED_ANY">
+          <div class="kpi-title">Any Pledge (&gt;0%)</div>
+          <div class="kpi-value warn" id="pl-kpi-any">—</div>
+          <div class="kpi-sub">Click to filter pledged shares</div>
+        </div>
+        <div class="kpi-card sig-card kpi-warn" id="pl-card-crit" data-pl-tier="CRITICAL">
+          <div class="kpi-title">Critical Risk (≥50%)</div>
+          <div class="kpi-value neg" id="pl-kpi-crit">—</div>
+          <div class="kpi-sub">Half or more stake pledged</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Est. Pledged Value</div>
+          <div class="kpi-value" id="pl-kpi-val">—</div>
+          <div class="kpi-sub">Total equity value pledged (filtered)</div>
+        </div>
+      </section>
+
+      <section class="conviction-grid">
+        <div class="panel">
+          <div class="chart-header">
+            <h3>🚨 Highest Pledged % of Promoter Stake</h3>
+            <span class="chart-hint">MCap ≥ ₹500 Cr (filtered) · Click to inspect</span>
+          </div>
+          <div id="top-pledge-pct-list" class="conviction-list"></div>
+        </div>
+        <div class="panel">
+          <div class="chart-header">
+            <h3>💰 Largest Pledged Market Value (₹ Cr)</h3>
+            <span class="chart-hint">Biggest rupee pledge exposure · Click to inspect</span>
+          </div>
+          <div id="top-pledge-val-list" class="conviction-list"></div>
+        </div>
+      </section>
+
+      <section class="panel table-panel">
+        <div class="table-toolbar">
+          <div>
+            <h3>All Companies Promoter Pledge Data</h3>
+            <span id="pl-range-info" class="table-sub">Showing 0 companies</span>
+          </div>
+          <div class="pagination-controls">
+            <label class="page-size-label">
+              Rows:
+              <select id="pl-page-size">
+                <option value="50" selected>50</option>
+                <option value="100">100</option>
+                <option value="250">250</option>
+              </select>
+            </label>
+            <button id="btn-pl-prev" class="btn btn-secondary btn-sm">‹ Prev</button>
+            <span id="pl-page-indicator" class="page-indicator">Page 1 / 1</span>
+            <button id="btn-pl-next" class="btn btn-secondary btn-sm">Next ›</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table id="pledge-table">
+            <thead>
+              <tr>
+                <th data-pl-sort="primarySymbol" class="sticky-col">Company</th>
+                <th data-pl-sort="exchange">Exch</th>
+                <th data-pl-sort="marketCapCr" class="num">MCap (Cr)</th>
+                <th data-pl-sort="price" class="num">Price (₹)</th>
+                <th data-pl-sort="promoterHoldingPct" class="num">Prom %</th>
+                <th data-pl-sort="promoterPledgedOfHoldingPct" class="num sorted-desc">Pledged (% Prom)</th>
+                <th data-pl-sort="promoterPledgedTotalPct" class="num">Pledged (% Tot Eq)</th>
+                <th data-pl-sort="unpledgedPromoterPct" class="num">Unpledged %</th>
+                <th data-pl-sort="pledgedValueCr" class="num">Pledged Val (Cr)</th>
+                <th data-pl-sort="promoterChange3MPct" class="num">Prom 3M Δ</th>
+                <th data-pl-sort="promoterChange6MPct" class="num">Prom 6M Δ</th>
+                <th data-pl-sort="debtToEquity" class="num">D/E</th>
+                <th data-pl-sort="roce" class="num">ROCE %</th>
+                <th data-pl-sort="pledgeRiskRank">Risk Tier</th>
+              </tr>
+            </thead>
+            <tbody id="pledge-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
       </main>
     </div>
   </div>
@@ -901,6 +1085,6 @@
     </div>
   </aside>
 
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>
