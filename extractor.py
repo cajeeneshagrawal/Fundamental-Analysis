@@ -492,6 +492,103 @@ def extract_all(out_dir: Optional[Path] = None) -> Dict[str, Any]:
     return meta
 
 
+def sync_live_prices(out_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """Fast-sync live NSE & BSE prices, 1D % change, and volume without clearing fundamentals."""
+    if out_dir is None:
+        out_dir = Path(__file__).resolve().parent / "data"
+    csv_path = out_dir / "companies_master.csv"
+    meta_path = out_dir / "metadata.json"
+    if not csv_path.exists():
+        return {"ok": False, "error": "Master dataset not extracted yet."}
+
+    session = requests.Session()
+    session.headers.update({"User-Agent": UA})
+    nse_quotes: Dict[str, Dict[str, Optional[float]]] = {}
+    bse_quotes: Dict[str, Dict[str, Optional[float]]] = {}
+    errors: List[str] = []
+
+    for ex in ("NSE", "BSE"):
+        try:
+            payload = {
+                "filter": [
+                    {"left": "exchange", "operation": "equal", "right": ex},
+                    {"left": "type", "operation": "in_range", "right": ["stock", "dr"]},
+                ],
+                "options": {"lang": "en"},
+                "markets": ["india"],
+                "columns": ["name", "close", "change", "volume"],
+                "sort": {"sortBy": "market_cap_basic", "sortOrder": "desc"},
+                "range": [0, 5000 if ex == "NSE" else 6500],
+            }
+            r = session.post("https://scanner.tradingview.com/india/scan", json=payload, timeout=25)
+            r.raise_for_status()
+            target = nse_quotes if ex == "NSE" else bse_quotes
+            for item in r.json().get("data", []):
+                d = item.get("d", [])
+                if len(d) < 4 or not d[0]:
+                    continue
+                sym = str(d[0]).strip().upper()
+                if not sym:
+                    continue
+                target[sym] = {
+                    "price": _num(d[1], 2),
+                    "changePct": _num(d[2], 2),
+                    "volume": _num(d[3], 0),
+                }
+        except Exception as exc:
+            errors.append(f"TradingView {ex}: {exc}")
+
+    if not nse_quotes and not bse_quotes:
+        return {"ok": False, "error": "; ".join(errors) or "No live quotes retrieved."}
+
+    str_cols = {
+        "primarySymbol": str, "name": str, "isin": str, "exchange": str,
+        "nseSymbol": str, "bseCode": str, "bseSymbol": str, "bseGroup": str,
+        "sector": str, "industry": str,
+    }
+    df = pd.read_csv(csv_path, dtype=str_cols)
+    updated = 0
+    for idx, row in df.iterrows():
+        nse_sym = str(row.get("nseSymbol") or "").strip().upper() if pd.notna(row.get("nseSymbol")) else ""
+        bse_sym = str(row.get("bseSymbol") or "").strip().upper() if pd.notna(row.get("bseSymbol")) else ""
+        bse_code = str(row.get("bseCode") or "").strip().upper() if pd.notna(row.get("bseCode")) else ""
+
+        q = None
+        if nse_sym and nse_sym in nse_quotes:
+            q = nse_quotes[nse_sym]
+        elif bse_sym and bse_sym in bse_quotes:
+            q = bse_quotes[bse_sym]
+        elif bse_code and bse_code in bse_quotes:
+            q = bse_quotes[bse_code]
+
+        if q is not None:
+            updated += 1
+            if q["price"] is not None:
+                df.at[idx, "price"] = q["price"]
+            if q["changePct"] is not None:
+                df.at[idx, "changePct"] = q["changePct"]
+            if q["volume"] is not None:
+                df.at[idx, "volume"] = q["volume"]
+
+    df.to_csv(csv_path, index=False, encoding="utf-8")
+
+    now_str = datetime.now(IST).isoformat(timespec="seconds")
+    if meta_path.exists():
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["livePricesAt"] = now_str
+        meta["livePricesUpdated"] = updated
+        meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+    return {
+        "ok": True,
+        "updatedCount": updated,
+        "nseQuotes": len(nse_quotes),
+        "bseQuotes": len(bse_quotes),
+        "livePricesAt": now_str,
+        "errors": errors,
+    }
+
+
 def _parse_screener_table(soup: BeautifulSoup, section_id: str, last_cols: int = 6) -> Optional[pd.DataFrame]:
     sec = soup.find("section", id=section_id)
     if not sec:

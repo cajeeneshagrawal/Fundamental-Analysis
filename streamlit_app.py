@@ -10,7 +10,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from extractor import extract_all, fetch_company_detail
+from extractor import extract_all, fetch_company_detail, sync_live_prices
 from scoring import STYLE_WEIGHTS, score_dataframe
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
@@ -165,6 +165,8 @@ def _reset_screener_cb() -> None:
     st.session_state["k_ex"] = "All (NSE & BSE)"
     st.session_state["k_sec"] = "All Sectors"
     st.session_state["k_mcap"] = "All Caps"
+    st.session_state["k_price_min"] = None
+    st.session_state["k_price_max"] = None
     for k in NUMERIC_KEYS:
         st.session_state[k] = None
 
@@ -176,6 +178,8 @@ def _reset_signals_cb() -> None:
     st.session_state["s_ex"] = "All (NSE & BSE)"
     st.session_state["s_sec"] = "All Sectors"
     st.session_state["s_mcap"] = "MCap >= ₹500 Cr (Liquid)"
+    st.session_state["s_price_min"] = None
+    st.session_state["s_price_max"] = None
 
 
 def _init_widget_state() -> None:
@@ -194,7 +198,7 @@ def _init_widget_state() -> None:
     }
     for k, v in defaults.items():
         st.session_state.setdefault(k, v)
-    for k in NUMERIC_KEYS:
+    for k in NUMERIC_KEYS + ["k_price_min", "k_price_max", "s_price_min", "s_price_max"]:
         st.session_state.setdefault(k, None)
 
 
@@ -223,9 +227,15 @@ def main() -> None:
         f"🎯 Buy / Sell Signals ({buy_cnt:,} Buy · {sell_cnt:,} Sell)",
         "🔍 Company Deep Dive",
     ]
-    top_l, top_r1, top_r2 = st.columns([6.4, 1.3, 1.3])
+    top_l, top_lp, top_r1, top_r2 = st.columns([5.3, 1.3, 1.2, 1.2])
     with top_l:
         view = st.radio("Navigation", nav_views, horizontal=True, label_visibility="collapsed")
+    with top_lp:
+        if st.button("⚡ Live Prices", use_container_width=True, help="Fast-sync intraday NSE & BSE prices (~1.5s) while keeping fundamentals"):
+            with st.spinner("Syncing live NSE & BSE prices..."):
+                sync_live_prices(DATA_DIR)
+                load_data.clear()
+                st.rerun()
     with top_r1:
         if st.button("↻ Refresh", type="primary", use_container_width=True, help="Re-extract live NSE, BSE, TradingView & Tickertape data"):
             with st.spinner("Extracting live NSE, BSE, TradingView & Tickertape data..."):
@@ -268,6 +278,11 @@ def main() -> None:
                 ["All Caps", "Large Cap (> ₹20,000 Cr)", "Mid Cap (₹5,000 – ₹20,000 Cr)", "Small Cap (₹500 – ₹5,000 Cr)", "Micro Cap (< ₹500 Cr)"],
                 key="k_mcap",
             )
+
+            st.markdown("**Live Price (₹)**")
+            cp1, cp2 = st.columns(2)
+            price_min = cp1.number_input("Min Price (₹)", step=10.0, key="k_price_min", placeholder="50")
+            price_max = cp2.number_input("Max Price (₹)", step=10.0, key="k_price_max", placeholder="1000")
 
             st.markdown("**Returns & Growth**")
             c1, c2 = st.columns(2)
@@ -323,6 +338,10 @@ def main() -> None:
                 ["MCap >= ₹500 Cr (Liquid)", "MCap >= ₹100 Cr", "Large Cap (> ₹20,000 Cr)", "Mid Cap (₹5,000 – ₹20,000 Cr)", "Small Cap (₹500 – ₹5,000 Cr)", "All Caps"],
                 key="s_mcap",
             )
+            st.markdown("**Live Price Range (₹)**")
+            sp1, sp2 = st.columns(2)
+            sig_price_min = sp1.number_input("Min ₹", step=10.0, key="s_price_min", placeholder="50")
+            sig_price_max = sp2.number_input("Max ₹", step=10.0, key="s_price_max", placeholder="2000")
 
         else:
             st.markdown("**Company Selection**")
@@ -339,6 +358,7 @@ def main() -> None:
         # Compact Exchange Coverage Footer in Sidebar
         st.divider()
         gen_str = str(meta.get("generatedAt") or "—").replace("T", " ")[:16]
+        lp_str = str(meta.get("livePricesAt") or meta.get("generatedAt") or "—").replace("T", " ")[:16]
         st.markdown(
             f"""
             <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#8ea3c2;margin-bottom:6px;">Exchange Coverage &amp; Sync</div>
@@ -347,6 +367,7 @@ def main() -> None:
             <div class="sb-meta-row"><span>NSE BhavCopy</span><strong>{meta.get('nseBhavCopyDate') or '—'}</strong></div>
             <div class="sb-meta-row"><span>BSE BhavCopy</span><strong>{meta.get('bseBhavCopyDate') or '—'}</strong></div>
             <div class="sb-meta-row"><span>Updated (IST)</span><strong>{gen_str}</strong></div>
+            <div class="sb-meta-row"><span>Live Prices (IST)</span><strong>{lp_str}</strong></div>
             <div class="sb-meta-row"><span>Pre-Market Cron</span><strong>08:30 IST (Mon–Fri)</strong></div>
             """,
             unsafe_allow_html=True,
@@ -373,6 +394,10 @@ def main() -> None:
 
         if preset == "Promoter Pledge Monitor":
             df_f = df_f[df_f["promoterPledgedOfHoldingPct"] >= 5].sort_values("promoterPledgedOfHoldingPct", ascending=False)
+        if price_min is not None:
+            df_f = df_f[df_f["price"] >= price_min]
+        if price_max is not None:
+            df_f = df_f[df_f["price"] <= price_max]
         if eps_min is not None:
             df_f = df_f[df_f["eps"] >= eps_min]
         if rev_min is not None:
@@ -533,6 +558,10 @@ def main() -> None:
 
         univ = filter_exchange(df_sig, sig_ex)
         univ = filter_mcap(univ, sig_mcap)
+        if sig_price_min is not None:
+            univ = univ[univ["price"] >= sig_price_min]
+        if sig_price_max is not None:
+            univ = univ[univ["price"] <= sig_price_max]
         if sig_sec != "All Sectors":
             univ = univ[univ["sector"] == sig_sec]
         if sig_search.strip():
