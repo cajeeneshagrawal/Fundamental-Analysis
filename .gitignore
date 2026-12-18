@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+data/nse_equity_list.csv
+data/nse_bhavcopy.csv
+data/bse_bhavcopy.csv
+data/companies_master.json
+data/*.log
