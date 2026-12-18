@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>India NSE &amp; BSE Equity Fundamentals Dashboard</title>
-  <link rel="stylesheet" href="styles.css?v=7" />
+  <link rel="stylesheet" href="styles.css?v=8" />
 </head>
 <body>
   <div class="app-shell">
@@ -214,6 +214,92 @@
           </div>
         </div>
 
+        <!-- FII / DII Change Filters -->
+        <div id="sidebar-fii" class="hidden">
+          <div class="sidebar-head">
+            <div>
+              <h3>FII / DII Flows</h3>
+              <span class="muted">3M &amp; 6M institutional changes</span>
+            </div>
+            <button id="btn-reset-fii" class="btn btn-ghost btn-sm">↺ Reset</button>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-stack">
+              <div class="field">
+                <label for="fii-search">Search Company / Symbol</label>
+                <input id="fii-search" type="text" placeholder="RELIANCE, ITC, BEL..." />
+              </div>
+              <div class="field">
+                <label for="fii-flow-preset">Institutional Flow Pattern</label>
+                <select id="fii-flow-preset">
+                  <option value="ALL">All Companies (With Data)</option>
+                  <option value="BOTH_BUY_3M">Both FII &amp; DII Buying (3M Δ &gt; 0)</option>
+                  <option value="BOTH_SELL_3M">Both FII &amp; DII Selling (3M Δ &lt; 0)</option>
+                  <option value="FII_ACCUM_3M">Strong FII Buying (3M Δ ≥ +1%)</option>
+                  <option value="FII_EXIT_3M">Sharp FII Selling (3M Δ ≤ -1%)</option>
+                  <option value="DII_ACCUM_3M">Strong DII Buying (3M Δ ≥ +1%)</option>
+                  <option value="DII_EXIT_3M">Sharp DII Selling (3M Δ ≤ -1%)</option>
+                  <option value="FII_SELL_DII_BUY">Rotation: FII Selling · DII Buying</option>
+                  <option value="FII_BUY_DII_SELL">Rotation: FII Buying · DII Selling</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="fii-exchange">Exchange</label>
+                <select id="fii-exchange">
+                  <option value="ALL">All (NSE &amp; BSE)</option>
+                  <option value="NSE_ALL">All NSE Listed</option>
+                  <option value="BSE_ALL">All BSE Listed</option>
+                  <option value="NSE & BSE">Dual Listed (NSE &amp; BSE)</option>
+                  <option value="NSE">NSE Exclusive</option>
+                  <option value="BSE">BSE Exclusive</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="fii-sector">Sector</label>
+                <select id="fii-sector">
+                  <option value="ALL">All Sectors</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="fii-mcap">Market Cap Tier</label>
+                <select id="fii-mcap">
+                  <option value="ALL">All Caps</option>
+                  <option value="GT500">MCap ≥ ₹500 Cr (Liquid)</option>
+                  <option value="LARGE">Large Cap (&gt; ₹20,000 Cr)</option>
+                  <option value="MID">Mid Cap (₹5,000 – ₹20,000 Cr)</option>
+                  <option value="SMALL">Small Cap (₹500 – ₹5,000 Cr)</option>
+                  <option value="MICRO">Micro Cap (&lt; ₹500 Cr)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-label">FII / DII 3M Change (% pts)</div>
+            <div class="num-grid">
+              <div class="num-field"><label>Min FII 3M Δ</label><input id="fii-chg3m-min" type="number" step="any" placeholder="0.5" /></div>
+              <div class="num-field"><label>Max FII 3M Δ</label><input id="fii-chg3m-max" type="number" step="any" placeholder="5" /></div>
+              <div class="num-field"><label>Min DII 3M Δ</label><input id="dii-chg3m-min" type="number" step="any" placeholder="0.5" /></div>
+              <div class="num-field"><label>Max DII 3M Δ</label><input id="dii-chg3m-max" type="number" step="any" placeholder="5" /></div>
+            </div>
+
+            <div class="sidebar-label" style="margin-top:10px;">Holding &amp; Live Price</div>
+            <div class="num-grid">
+              <div class="num-field"><label>Min FII %</label><input id="fii-hold-min" type="number" step="any" placeholder="5" /></div>
+              <div class="num-field"><label>Min DII %</label><input id="dii-hold-min" type="number" step="any" placeholder="5" /></div>
+              <div class="num-field"><label>Min Price ₹</label><input id="fii-price-min" type="number" step="any" placeholder="50" /></div>
+              <div class="num-field"><label>Max Price ₹</label><input id="fii-price-max" type="number" step="any" placeholder="2000" /></div>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <button id="btn-export-fii" class="btn btn-secondary" style="width:100%;justify-content:center;">
+              ⬇ Export FII/DII CSV
+            </button>
+          </div>
+        </div>
+
         <!-- Watchlist Alerts Filters & Creator -->
         <div id="sidebar-alerts" class="hidden">
           <div class="sidebar-head">
@@ -306,6 +392,9 @@
               🎯 Signals
               <span id="nav-buy-badge" class="tab-badge badge-buy">— Buy</span>
               <span id="nav-sell-badge" class="tab-badge badge-sell">— Sell</span>
+            </button>
+            <button id="nav-tab-fii" class="main-tab" data-view="fii">
+              🏦 FII / DII
             </button>
             <button id="nav-tab-alerts" class="main-tab" data-view="alerts">
               🔔 Alerts
@@ -637,6 +726,111 @@
         </div>
       </section>
     </div>
+
+    <!-- FII / DII Shareholding Changes View -->
+    <div id="view-fii" class="hidden">
+      <section class="panel signal-banner">
+        <div>
+          <h3>FII, DII, Mutual Fund &amp; Promoter Shareholding Changes (All Companies)</h3>
+          <p class="muted">
+            Tracks latest <strong>Quarter-over-Quarter (3M Δ)</strong> and <strong>Half-Year (6M Δ)</strong> ownership shifts (% points) across Foreign Institutional Investors (FII), Domestic Institutions (DII), Mutual Funds (MF), Insurance Firms, and Promoters across all NSE &amp; BSE listed equities. Click any company for full multi-quarter shareholding history.
+          </p>
+        </div>
+      </section>
+
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-title">Matching Companies</div>
+          <div class="kpi-value" id="fii-kpi-count">—</div>
+          <div class="kpi-sub" id="fii-kpi-withdata">With institutional change data</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">FII Increased (3M Δ &gt; 0)</div>
+          <div class="kpi-value pos" id="fii-kpi-up">—</div>
+          <div class="kpi-sub" id="fii-kpi-down">— decreased</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">DII Increased (3M Δ &gt; 0)</div>
+          <div class="kpi-value pos" id="dii-kpi-up">—</div>
+          <div class="kpi-sub" id="dii-kpi-down">— decreased</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Both FII &amp; DII Buying (3M)</div>
+          <div class="kpi-value" id="both-kpi-buy">—</div>
+          <div class="kpi-sub">FII 3M Δ &gt; 0 &amp; DII 3M Δ &gt; 0</div>
+        </div>
+        <div class="kpi-card kpi-warn">
+          <div class="kpi-title">Both FII &amp; DII Selling (3M)</div>
+          <div class="kpi-value neg" id="both-kpi-sell">—</div>
+          <div class="kpi-sub">FII 3M Δ &lt; 0 &amp; DII 3M Δ &lt; 0</div>
+        </div>
+      </section>
+
+      <section class="conviction-grid">
+        <div class="panel">
+          <div class="chart-header">
+            <h3>🟢 Top FII + DII Accumulation (3M Combined Δ)</h3>
+            <span class="chart-hint">MCap ≥ ₹500 Cr (filtered) · Click to inspect</span>
+          </div>
+          <div id="top-fii-buy-list" class="conviction-list"></div>
+        </div>
+        <div class="panel">
+          <div class="chart-header">
+            <h3>🔴 Top FII + DII Outflows (3M Combined Δ)</h3>
+            <span class="chart-hint">Sharpest institutional exits · Click to inspect</span>
+          </div>
+          <div id="top-fii-sell-list" class="conviction-list"></div>
+        </div>
+      </section>
+
+      <section class="panel table-panel">
+        <div class="table-toolbar">
+          <div>
+            <h3>All Companies FII &amp; DII Shareholding Changes</h3>
+            <span id="fii-range-info" class="table-sub">Showing 0 companies</span>
+          </div>
+          <div class="pagination-controls">
+            <label class="page-size-label">
+              Rows:
+              <select id="fii-page-size">
+                <option value="50" selected>50</option>
+                <option value="100">100</option>
+                <option value="250">250</option>
+              </select>
+            </label>
+            <button id="btn-fii-prev" class="btn btn-secondary btn-sm">‹ Prev</button>
+            <span id="fii-page-indicator" class="page-indicator">Page 1 / 1</span>
+            <button id="btn-fii-next" class="btn btn-secondary btn-sm">Next ›</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table id="fii-table">
+            <thead>
+              <tr>
+                <th data-fii-sort="primarySymbol" class="sticky-col">Company</th>
+                <th data-fii-sort="exchange">Exch</th>
+                <th data-fii-sort="marketCapCr" class="num">MCap (Cr)</th>
+                <th data-fii-sort="price" class="num">Price (₹)</th>
+                <th data-fii-sort="fiiHoldingPct" class="num">FII %</th>
+                <th data-fii-sort="fiiChange3MPct" class="num">FII 3M Δ</th>
+                <th data-fii-sort="fiiChange6MPct" class="num">FII 6M Δ</th>
+                <th data-fii-sort="diiHoldingPct" class="num">DII %</th>
+                <th data-fii-sort="diiChange3MPct" class="num">DII 3M Δ</th>
+                <th data-fii-sort="diiChange6MPct" class="num">DII 6M Δ</th>
+                <th data-fii-sort="instChange3MPct" class="num sorted-desc">FII+DII 3M Δ</th>
+                <th data-fii-sort="mfHoldingPct" class="num">MF %</th>
+                <th data-fii-sort="mfChange3MPct" class="num">MF 3M Δ</th>
+                <th data-fii-sort="promoterHoldingPct" class="num">Prom %</th>
+                <th data-fii-sort="promoterChange3MPct" class="num">Prom 3M Δ</th>
+                <th data-fii-sort="insuranceHoldingPct" class="num">Ins %</th>
+                <th data-fii-sort="roce" class="num">ROCE %</th>
+              </tr>
+            </thead>
+            <tbody id="fii-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
       </main>
     </div>
   </div>
@@ -707,6 +901,6 @@
     </div>
   </aside>
 
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

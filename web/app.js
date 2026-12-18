@@ -18,6 +18,11 @@
     sigSortDir: "desc",
     sigPage: 1,
     sigPageSize: 50,
+    fiiFiltered: [],
+    fiiSortKey: "instChange3MPct",
+    fiiSortDir: "desc",
+    fiiPage: 1,
+    fiiPageSize: 50,
     alerts: [],
     alertNotify: false,
     activeCompany: null,
@@ -113,7 +118,7 @@
       if (c.sector) sectors.add(c.sector);
     }
     const sorted = [...sectors].sort();
-    ["f-sector", "s-sector"].forEach((id) => {
+    ["f-sector", "s-sector", "fii-sector"].forEach((id) => {
       const sel = $(id);
       if (!sel) return;
       const current = sel.value;
@@ -561,12 +566,15 @@
     state.activeView = view;
     $("view-screener").classList.toggle("hidden", view !== "screener");
     $("view-signals").classList.toggle("hidden", view !== "signals");
+    if ($("view-fii")) $("view-fii").classList.toggle("hidden", view !== "fii");
     if ($("view-alerts")) $("view-alerts").classList.toggle("hidden", view !== "alerts");
     $("sidebar-screener").classList.toggle("hidden", view !== "screener");
     $("sidebar-signals").classList.toggle("hidden", view !== "signals");
+    if ($("sidebar-fii")) $("sidebar-fii").classList.toggle("hidden", view !== "fii");
     if ($("sidebar-alerts")) $("sidebar-alerts").classList.toggle("hidden", view !== "alerts");
     $("nav-tab-screener").classList.toggle("active", view === "screener");
     $("nav-tab-signals").classList.toggle("active", view === "signals");
+    if ($("nav-tab-fii")) $("nav-tab-fii").classList.toggle("active", view === "fii");
     if ($("nav-tab-alerts")) $("nav-tab-alerts").classList.toggle("active", view === "alerts");
     if (window.location.hash !== "#" + view) {
       history.replaceState(null, "", "#" + view);
@@ -1088,7 +1096,8 @@
       ["Promoter Holding", fmtPct(c.promoterHoldingPct)],
       ["Promoter Pledged (% of Prom)", fmtPct(c.promoterPledgedOfHoldingPct)],
       ["Pledged (% of Total Eq)", fmtPct(c.promoterPledgedTotalPct)],
-      ["FII / DII Holding", `${fmtPct(c.fiiHoldingPct)} / ${fmtPct(c.diiHoldingPct)}`]
+      ["FII / DII Holding", `${fmtPct(c.fiiHoldingPct)} / ${fmtPct(c.diiHoldingPct)}`],
+      ["FII / DII 3M Δ", `${c.fiiChange3MPct != null ? (c.fiiChange3MPct > 0 ? "+" : "") + c.fiiChange3MPct.toFixed(2) + "%" : "—"} / ${c.diiChange3MPct != null ? (c.diiChange3MPct > 0 ? "+" : "") + c.diiChange3MPct.toFixed(2) + "%" : "—"}`]
     ];
     $("drawer-scorecard").innerHTML = tiles.map(([k, v]) => `<div class="score-tile"><div class="st-label">${k}</div><div class="st-val">${v}</div></div>`).join("");
 
@@ -1233,6 +1242,7 @@
       renderMetadata();
       applyFilters();
       computeAllSignals();
+      applyFiiFilters();
       await loadAlerts();
       evaluateAllAlerts(false);
       $("sync-status").textContent = `Live · ${fmtInt(state.all.length)}`;
@@ -1586,6 +1596,218 @@
     fb.style.color = "var(--green)";
   }
 
+  function fmtDelta(v) {
+    if (v == null || Number.isNaN(Number(v))) return "—";
+    const n = Number(v);
+    return `${n > 0 ? "+" : ""}${n.toFixed(2)}%`;
+  }
+
+  function applyFiiFilters() {
+    if (!$("fii-search")) return;
+    const q = $("fii-search").value.trim().toLowerCase();
+    const flow = $("fii-flow-preset").value;
+    const ex = $("fii-exchange").value;
+    const sector = $("fii-sector").value;
+    const mcapTier = $("fii-mcap").value;
+
+    const fiiChgMin = readNumericInput("fii-chg3m-min");
+    const fiiChgMax = readNumericInput("fii-chg3m-max");
+    const diiChgMin = readNumericInput("dii-chg3m-min");
+    const diiChgMax = readNumericInput("dii-chg3m-max");
+    const fiiHoldMin = readNumericInput("fii-hold-min");
+    const diiHoldMin = readNumericInput("dii-hold-min");
+    const pMin = readNumericInput("fii-price-min");
+    const pMax = readNumericInput("fii-price-max");
+
+    state.fiiFiltered = state.all.filter((c) => {
+      if (q) {
+        const hay = `${c.primarySymbol || ""} ${c.nseSymbol || ""} ${c.bseSymbol || ""} ${c.bseCode || ""} ${c.isin || ""} ${c.name || ""} ${c.industry || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (ex === "NSE_ALL" && !c.nseSymbol) return false;
+      if (ex === "BSE_ALL" && !c.bseCode && !c.bseSymbol) return false;
+      if ((ex === "NSE & BSE" || ex === "NSE" || ex === "BSE") && c.exchange !== ex) return false;
+      if (sector !== "ALL" && c.sector !== sector) return false;
+
+      const mc = c.marketCapCr;
+      if (mcapTier === "GT500" && (mc == null || mc < 500)) return false;
+      if (mcapTier === "LARGE" && (mc == null || mc <= 20000)) return false;
+      if (mcapTier === "MID" && (mc == null || mc <= 5000 || mc > 20000)) return false;
+      if (mcapTier === "SMALL" && (mc == null || mc < 500 || mc > 5000)) return false;
+      if (mcapTier === "MICRO" && (mc == null || mc >= 500)) return false;
+
+      const f3 = c.fiiChange3MPct;
+      const d3 = c.diiChange3MPct;
+      if (flow === "BOTH_BUY_3M" && (f3 == null || d3 == null || f3 <= 0 || d3 <= 0)) return false;
+      if (flow === "BOTH_SELL_3M" && (f3 == null || d3 == null || f3 >= 0 || d3 >= 0)) return false;
+      if (flow === "FII_ACCUM_3M" && (f3 == null || f3 < 1)) return false;
+      if (flow === "FII_EXIT_3M" && (f3 == null || f3 > -1)) return false;
+      if (flow === "DII_ACCUM_3M" && (d3 == null || d3 < 1)) return false;
+      if (flow === "DII_EXIT_3M" && (d3 == null || d3 > -1)) return false;
+      if (flow === "FII_SELL_DII_BUY" && (f3 == null || d3 == null || f3 >= 0 || d3 <= 0)) return false;
+      if (flow === "FII_BUY_DII_SELL" && (f3 == null || d3 == null || f3 <= 0 || d3 >= 0)) return false;
+
+      if (fiiChgMin != null && (f3 == null || f3 < fiiChgMin)) return false;
+      if (fiiChgMax != null && (f3 == null || f3 > fiiChgMax)) return false;
+      if (diiChgMin != null && (d3 == null || d3 < diiChgMin)) return false;
+      if (diiChgMax != null && (d3 == null || d3 > diiChgMax)) return false;
+      if (fiiHoldMin != null && (c.fiiHoldingPct == null || c.fiiHoldingPct < fiiHoldMin)) return false;
+      if (diiHoldMin != null && (c.diiHoldingPct == null || c.diiHoldingPct < diiHoldMin)) return false;
+      if (pMin != null && (c.price == null || c.price < pMin)) return false;
+      if (pMax != null && (c.price == null || c.price > pMax)) return false;
+      return true;
+    });
+
+    const list = state.fiiFiltered;
+    const withData = list.filter((c) => c.fiiChange3MPct != null || c.diiChange3MPct != null).length;
+    const fiiUp = list.filter((c) => c.fiiChange3MPct != null && c.fiiChange3MPct > 0).length;
+    const fiiDown = list.filter((c) => c.fiiChange3MPct != null && c.fiiChange3MPct < 0).length;
+    const diiUp = list.filter((c) => c.diiChange3MPct != null && c.diiChange3MPct > 0).length;
+    const diiDown = list.filter((c) => c.diiChange3MPct != null && c.diiChange3MPct < 0).length;
+    const bothBuy = list.filter((c) => c.fiiChange3MPct > 0 && c.diiChange3MPct > 0).length;
+    const bothSell = list.filter((c) => c.fiiChange3MPct < 0 && c.diiChange3MPct < 0).length;
+
+    $("fii-kpi-count").textContent = fmtInt(list.length);
+    $("fii-kpi-withdata").textContent = `${fmtInt(withData)} with 3M change data`;
+    $("fii-kpi-up").textContent = fmtInt(fiiUp);
+    $("fii-kpi-down").textContent = `${fmtInt(fiiDown)} decreased`;
+    $("dii-kpi-up").textContent = fmtInt(diiUp);
+    $("dii-kpi-down").textContent = `${fmtInt(diiDown)} decreased`;
+    $("both-kpi-buy").textContent = fmtInt(bothBuy);
+    $("both-kpi-sell").textContent = fmtInt(bothSell);
+
+    sortFii();
+    state.fiiPage = 1;
+    renderFiiHighlights(list);
+    renderFiiTable();
+  }
+
+  function sortFii() {
+    const key = state.fiiSortKey;
+    const mult = state.fiiSortDir === "asc" ? 1 : -1;
+    state.fiiFiltered.sort((a, b) => {
+      const va = a[key];
+      const vb = b[key];
+      if (va == null && vb == null) return 0;
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (typeof va === "string" || typeof vb === "string") {
+        return String(va).localeCompare(String(vb)) * mult;
+      }
+      return (Number(va) - Number(vb)) * mult;
+    });
+  }
+
+  function renderFiiHighlights(list) {
+    const liq = list.filter((c) => c.instChange3MPct != null && (c.marketCapCr == null || c.marketCapCr >= 500));
+    const pool = liq.length >= 5 ? liq : list.filter((c) => c.instChange3MPct != null);
+    const buys = [...pool].filter((c) => c.instChange3MPct > 0).sort((a, b) => b.instChange3MPct - a.instChange3MPct).slice(0, 5);
+    const sells = [...pool].filter((c) => c.instChange3MPct < 0).sort((a, b) => a.instChange3MPct - b.instChange3MPct).slice(0, 5);
+
+    const mkCard = (c, isBuy) => `
+      <div class="conv-item" data-id="${escapeHtml(c.id)}">
+        <div class="conv-top">
+          <div class="conv-title">${escapeHtml(c.primarySymbol)} <span class="muted" style="font-weight:500;">${escapeHtml(c.name)}</span></div>
+          <span class="sig-pill ${isBuy ? "sig-pill-strong-buy" : "sig-pill-strong-sell"}">Net ${fmtDelta(c.instChange3MPct)}</span>
+        </div>
+        <div class="conv-metrics">
+          ${escapeHtml(c.exchange)} · MCap ${fmtCr(c.marketCapCr)} · Price ${c.price != null ? "₹" + fmtNum(c.price, 2) : "—"} · FII ${fmtPct(c.fiiHoldingPct)} (<strong>${fmtDelta(c.fiiChange3MPct)}</strong>) · DII ${fmtPct(c.diiHoldingPct)} (<strong>${fmtDelta(c.diiChange3MPct)}</strong>)
+        </div>
+      </div>`;
+
+    $("top-fii-buy-list").innerHTML = buys.length ? buys.map((c) => mkCard(c, true)).join("") : '<div class="muted">No net FII+DII accumulation in current filter.</div>';
+    $("top-fii-sell-list").innerHTML = sells.length ? sells.map((c) => mkCard(c, false)).join("") : '<div class="muted">No net FII+DII reduction in current filter.</div>';
+
+    document.querySelectorAll("#view-fii .conv-item").forEach((el) => {
+      el.addEventListener("click", () => {
+        const co = state.all.find((x) => x.id === el.getAttribute("data-id"));
+        if (co) openCompanyDrawer(co);
+      });
+    });
+  }
+
+  function renderFiiTable() {
+    const total = state.fiiFiltered.length;
+    const totalPages = Math.max(1, Math.ceil(total / state.fiiPageSize));
+    if (state.fiiPage > totalPages) state.fiiPage = totalPages;
+
+    const startIdx = (state.fiiPage - 1) * state.fiiPageSize;
+    const endIdx = Math.min(total, startIdx + state.fiiPageSize);
+    const slice = state.fiiFiltered.slice(startIdx, endIdx);
+
+    $("fii-range-info").textContent = total
+      ? `Showing ${fmtInt(startIdx + 1)}–${fmtInt(endIdx)} of ${fmtInt(total)} companies`
+      : "No companies match active FII/DII filters";
+    $("fii-page-indicator").textContent = `Page ${state.fiiPage} / ${totalPages}`;
+    $("btn-fii-prev").disabled = state.fiiPage <= 1;
+    $("btn-fii-next").disabled = state.fiiPage >= totalPages;
+
+    document.querySelectorAll("#fii-table thead th[data-fii-sort]").forEach((th) => {
+      th.classList.remove("sorted-asc", "sorted-desc");
+      if (th.getAttribute("data-fii-sort") === state.fiiSortKey) {
+        th.classList.add(state.fiiSortDir === "asc" ? "sorted-asc" : "sorted-desc");
+      }
+    });
+
+    const tbody = $("fii-table-body");
+    tbody.innerHTML = slice.map((c) => `
+      <tr data-id="${escapeHtml(c.id)}">
+        <td class="sticky-col">
+          <div class="co-sym">${escapeHtml(c.primarySymbol || "—")}</div>
+          <div class="co-name" title="${escapeHtml(c.name)}">${escapeHtml(c.name || "—")}</div>
+          <div class="co-codes">${escapeHtml(c.sector || "—")}</div>
+        </td>
+        <td>${exchangeBadge(c.exchange)}</td>
+        <td class="num">${c.marketCapCr != null ? fmtInt(c.marketCapCr) : "—"}</td>
+        <td class="num">${c.price != null ? "₹" + fmtNum(c.price, 2) : "—"}</td>
+        <td class="num">${fmtPct(c.fiiHoldingPct)}</td>
+        <td class="num ${colorClass(c.fiiChange3MPct)}"><strong>${fmtDelta(c.fiiChange3MPct)}</strong></td>
+        <td class="num ${colorClass(c.fiiChange6MPct)}">${fmtDelta(c.fiiChange6MPct)}</td>
+        <td class="num">${fmtPct(c.diiHoldingPct)}</td>
+        <td class="num ${colorClass(c.diiChange3MPct)}"><strong>${fmtDelta(c.diiChange3MPct)}</strong></td>
+        <td class="num ${colorClass(c.diiChange6MPct)}">${fmtDelta(c.diiChange6MPct)}</td>
+        <td class="num ${colorClass(c.instChange3MPct)}"><strong>${fmtDelta(c.instChange3MPct)}</strong></td>
+        <td class="num">${fmtPct(c.mfHoldingPct)}</td>
+        <td class="num ${colorClass(c.mfChange3MPct)}">${fmtDelta(c.mfChange3MPct)}</td>
+        <td class="num">${fmtPct(c.promoterHoldingPct)}</td>
+        <td class="num ${colorClass(c.promoterChange3MPct)}">${fmtDelta(c.promoterChange3MPct)}</td>
+        <td class="num">${fmtPct(c.insuranceHoldingPct)}</td>
+        <td class="num">${fmtPct(c.roce)}</td>
+      </tr>`).join("");
+
+    tbody.querySelectorAll("tr").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        const co = state.all.find((x) => x.id === tr.getAttribute("data-id"));
+        if (co) openCompanyDrawer(co);
+      });
+    });
+  }
+
+  function exportFiiCsv() {
+    if (!state.fiiFiltered.length) return;
+    const cols = [
+      "primarySymbol", "name", "exchange", "nseSymbol", "bseCode", "sector", "marketCapCr", "price",
+      "fiiHoldingPct", "fiiChange3MPct", "fiiChange6MPct", "diiHoldingPct", "diiChange3MPct", "diiChange6MPct",
+      "instChange3MPct", "instChange6MPct", "mfHoldingPct", "mfChange3MPct", "mfChange6MPct",
+      "promoterHoldingPct", "promoterChange3MPct", "promoterChange6MPct", "insuranceHoldingPct", "roce", "peRatio"
+    ];
+    const esc = (v) => {
+      if (v == null) return "";
+      const s = String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const lines = [cols.join(",")];
+    for (const c of state.fiiFiltered) {
+      lines.push(cols.map((k) => esc(c[k])).join(","));
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `india_fii_dii_changes_${state.fiiFiltered.length}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
   function wireEvents() {
     let timer = null;
     const debounceFilter = () => {
@@ -1660,6 +1882,7 @@
     // Primary view tabs & Buy/Sell Signals controls
     $("nav-tab-screener").addEventListener("click", () => switchView("screener"));
     $("nav-tab-signals").addEventListener("click", () => switchView("signals"));
+    if ($("nav-tab-fii")) $("nav-tab-fii").addEventListener("click", () => switchView("fii"));
     if ($("nav-tab-alerts")) $("nav-tab-alerts").addEventListener("click", () => switchView("alerts"));
 
     let sigTimer = null;
@@ -1758,8 +1981,52 @@
         evaluateAllAlerts(false);
       });
     }
+    let fiiTimer = null;
+    ["fii-search", "fii-chg3m-min", "fii-chg3m-max", "dii-chg3m-min", "dii-chg3m-max", "fii-hold-min", "dii-hold-min", "fii-price-min", "fii-price-max"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("input", () => {
+        clearTimeout(fiiTimer);
+        fiiTimer = setTimeout(applyFiiFilters, 150);
+      });
+    });
+    ["fii-flow-preset", "fii-exchange", "fii-sector", "fii-mcap"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("change", applyFiiFilters);
+    });
+    document.querySelectorAll("#fii-table thead th[data-fii-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.getAttribute("data-fii-sort");
+        if (state.fiiSortKey === key) {
+          state.fiiSortDir = state.fiiSortDir === "desc" ? "asc" : "desc";
+        } else {
+          state.fiiSortKey = key;
+          state.fiiSortDir = key === "primarySymbol" || key === "exchange" ? "asc" : "desc";
+        }
+        sortFii();
+        state.fiiPage = 1;
+        renderFiiTable();
+      });
+    });
+    if ($("fii-page-size")) $("fii-page-size").addEventListener("change", (e) => {
+      state.fiiPageSize = Number(e.target.value) || 50;
+      state.fiiPage = 1;
+      renderFiiTable();
+    });
+    if ($("btn-fii-prev")) $("btn-fii-prev").addEventListener("click", () => { if (state.fiiPage > 1) { state.fiiPage--; renderFiiTable(); } });
+    if ($("btn-fii-next")) $("btn-fii-next").addEventListener("click", () => { state.fiiPage++; renderFiiTable(); });
+    if ($("btn-export-fii")) $("btn-export-fii").addEventListener("click", exportFiiCsv);
+    if ($("btn-reset-fii")) $("btn-reset-fii").addEventListener("click", () => {
+      ["fii-search", "fii-chg3m-min", "fii-chg3m-max", "dii-chg3m-min", "dii-chg3m-max", "fii-hold-min", "dii-hold-min", "fii-price-min", "fii-price-max"].forEach((id) => { $(id).value = ""; });
+      $("fii-flow-preset").value = "ALL";
+      $("fii-exchange").value = "ALL";
+      $("fii-sector").value = "ALL";
+      $("fii-mcap").value = "ALL";
+      state.fiiSortKey = "instChange3MPct";
+      state.fiiSortDir = "desc";
+      applyFiiFilters();
+    });
     if (window.location.hash === "#signals") {
       switchView("signals");
+    } else if (window.location.hash === "#fii") {
+      switchView("fii");
     } else if (window.location.hash === "#alerts") {
       switchView("alerts");
     }
