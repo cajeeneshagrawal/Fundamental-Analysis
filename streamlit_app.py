@@ -425,8 +425,9 @@ def main() -> None:
                 "growth": "High Growth Momentum",
             }[k],
         )
-        df_sig = score_dataframe(df_raw, style=style_label)
+        df_sig = df_scored_default if style_label == "balanced" else score_dataframe(df_raw, style=style_label)
         df_sig = df_sig[df_sig["signalScore"].notna()].copy()
+        df_sig["signalScore"] = df_sig["signalScore"].astype(int)
 
         sig_action = sc2.selectbox(
             "Signal Action",

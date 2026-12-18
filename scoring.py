@@ -175,10 +175,10 @@ def score_row(row: Dict[str, object], style: str = "balanced") -> Dict[str, obje
             s = 0.75
         elif pledge <= 20:
             s = 0.35
-            neg.append(f"- Promoter Pledge {pled:.1f}%")
+            neg.append(f"- Promoter Pledge {pledge:.1f}%")
         else:
             s = 0.0
-            neg.append(f"- High Pledge {pled:.1f}%")
+            neg.append(f"- High Pledge {pledge:.1f}%")
         bal_sum += s * 0.35
         bal_w += 0.35
     bal_ratio = bal_sum / bal_w if bal_w > 0 else 0.55
