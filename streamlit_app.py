@@ -282,6 +282,34 @@ def _reset_news_cb() -> None:
     st.session_state["news_topic"] = "All Market Topics"
     st.session_state["news_sent"] = "All Sentiment"
     st.session_state["news_src"] = "All Sources"
+    st.session_state["news_date_preset"] = "All Available Dates"
+    st.session_state["news_date_from"] = None
+    st.session_state["news_date_to"] = None
+
+
+def _apply_news_date_preset_cb() -> None:
+    preset = st.session_state.get("news_date_preset", "All Available Dates")
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    today_ist = datetime.now(ist_tz).date()
+    if preset == "All Available Dates":
+        st.session_state["news_date_from"] = None
+        st.session_state["news_date_to"] = None
+    elif preset == "Today (IST)":
+        st.session_state["news_date_from"] = today_ist
+        st.session_state["news_date_to"] = today_ist
+    elif preset == "Last 24 Hours":
+        st.session_state["news_date_from"] = today_ist - timedelta(days=1)
+        st.session_state["news_date_to"] = today_ist
+    elif preset == "Last 3 Days":
+        st.session_state["news_date_from"] = today_ist - timedelta(days=2)
+        st.session_state["news_date_to"] = today_ist
+    elif preset == "Last 7 Days":
+        st.session_state["news_date_from"] = today_ist - timedelta(days=6)
+        st.session_state["news_date_to"] = today_ist
+
+
+def _on_news_custom_date_cb() -> None:
+    st.session_state["news_date_preset"] = "Custom Date Range"
 
 
 NEWS_DOMESTIC_FEEDS = [
@@ -306,7 +334,7 @@ _AMBIGUOUS_SYMS = {
 
 
 def _strip_news_html(raw: str, max_len: int = 235) -> str:
-    txt = html.unescape(raw or "")
+    txt = html.unescape(html.unescape(raw or "")).replace("\xa0", " ")
     txt = re.sub(r"<[^>]+>", " ", txt)
     txt = re.sub(r"\s+", " ", txt).strip()
     if len(txt) > max_len:
@@ -377,6 +405,7 @@ def _fetch_single_feed(source_name: str, url: str, region: str) -> List[Dict[str
             pub_raw = _tag("pubDate") or _tag("updated") or _tag("published")
             ts_unix = 0
             pub_ist = "Latest"
+            date_ist = ""
             if pub_raw:
                 try:
                     dt = parsedate_to_datetime(pub_raw)
@@ -385,6 +414,7 @@ def _fetch_single_feed(source_name: str, url: str, region: str) -> List[Dict[str
                     dt_ist = dt.astimezone(ist_tz)
                     ts_unix = int(dt.timestamp())
                     pub_ist = dt_ist.strftime("%d %b, %H:%M IST")
+                    date_ist = dt_ist.date().isoformat()
                 except Exception:
                     pub_ist = pub_raw[:22]
 
@@ -398,6 +428,7 @@ def _fetch_single_feed(source_name: str, url: str, region: str) -> List[Dict[str
                 "topic": _classify_news_topic(combined, region),
                 "sentiment": _classify_news_sentiment(combined),
                 "pubIst": pub_ist,
+                "dateIst": date_ist,
                 "ts": ts_unix,
             })
     except Exception:
@@ -473,6 +504,9 @@ def _init_widget_state() -> None:
         "news_topic": "All Market Topics",
         "news_sent": "All Sentiment",
         "news_src": "All Sources",
+        "news_date_preset": "All Available Dates",
+        "news_date_from": None,
+        "news_date_to": None,
         "a_thr_in": 0.0,
     }
     for k, v in defaults.items():
@@ -907,6 +941,15 @@ def main() -> None:
                 ["All Sources", "ET Markets", "ET Stocks", "LiveMint Markets", "CNBC Markets", "CNBC World", "MarketWatch", "BBC Business"],
                 key="news_src",
             )
+            news_date_preset = st.selectbox(
+                "Date Range",
+                ["All Available Dates", "Today (IST)", "Last 24 Hours", "Last 3 Days", "Last 7 Days", "Custom Date Range"],
+                key="news_date_preset",
+                on_change=_apply_news_date_preset_cb,
+            )
+            nd1, nd2 = st.columns(2)
+            news_date_from = nd1.date_input("From Date", key="news_date_from", on_change=_on_news_custom_date_cb)
+            news_date_to = nd2.date_input("To Date", key="news_date_to", on_change=_on_news_custom_date_cb)
             if st.button("↻ Sync Live News", use_container_width=True):
                 fetch_market_news.clear()
                 st.rerun()
@@ -1798,6 +1841,14 @@ def main() -> None:
 
         def _render_news_region(raw_items: List[Dict[str, Any]], heading: str, region_key: str) -> None:
             q_news = str(news_search or "").strip().lower()
+            now_unix = int(datetime.now(timezone.utc).timestamp())
+            has_date_filter = (
+                news_date_preset != "All Available Dates"
+                or news_date_from is not None
+                or news_date_to is not None
+            )
+            from_iso = news_date_from.isoformat() if news_date_from is not None else ""
+            to_iso = news_date_to.isoformat() if news_date_to is not None else ""
             filtered = []
             for it in raw_items:
                 if news_topic != "All Market Topics" and it["topic"] != news_topic:
@@ -1806,6 +1857,21 @@ def main() -> None:
                     continue
                 if news_src != "All Sources" and it["source"] != news_src:
                     continue
+                if has_date_filter:
+                    item_ts = int(it.get("ts") or 0)
+                    item_day = str(it.get("dateIst") or "")
+                    if not item_ts:
+                        continue
+                    if news_date_preset == "Last 24 Hours":
+                        if item_ts < now_unix - 86400:
+                            continue
+                    else:
+                        if not item_day:
+                            continue
+                        if from_iso and item_day < from_iso:
+                            continue
+                        if to_iso and item_day > to_iso:
+                            continue
                 if q_news and q_news not in f"{it['title']} {it['summary']} {it['source']} {it['topic']}".lower():
                     continue
                 filtered.append(it)
@@ -1814,8 +1880,18 @@ def main() -> None:
             bear_n = sum(1 for x in filtered if x["sentiment"] == "Cautious")
             neut_n = len(filtered) - bull_n - bear_n
 
+            date_note = ""
+            if news_date_preset == "Last 24 Hours":
+                date_note = " · Last 24h"
+            elif from_iso and to_iso:
+                date_note = f" · {from_iso}" if from_iso == to_iso else f" · {from_iso} to {to_iso}"
+            elif from_iso:
+                date_note = f" · From {from_iso}"
+            elif to_iso:
+                date_note = f" · Up to {to_iso}"
+
             nk1, nk2, nk3, nk4 = st.columns(4)
-            nk1.metric("Summary Stories", f"{len(filtered):,}", f"Out of {len(raw_items):,} {region_key} briefs")
+            nk1.metric("Summary Stories", f"{len(filtered):,}", f"Out of {len(raw_items):,} {region_key} briefs{date_note}")
             nk2.metric("Bullish / Positive Tone", f"{bull_n:,}", "Upgrades, gains, profits")
             nk3.metric("Cautious / Bearish Tone", f"{bear_n:,}", "Drops, risks, headwinds")
             nk4.metric("Neutral / Policy / Macro", f"{neut_n:,}", "Regulatory & macro briefs")
