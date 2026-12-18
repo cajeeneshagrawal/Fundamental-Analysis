@@ -472,6 +472,226 @@ def fetch_market_news() -> Dict[str, Any]:
     }
 
 
+EVENT_FEEDS = [
+    ("NSE Corporate Actions", "NSE", "https://nsearchives.nseindia.com/content/RSS/Corporate_action.xml", 120),
+    ("NSE Board Meetings", "NSE", "https://nsearchives.nseindia.com/content/RSS/Board_Meetings.xml", 120),
+    ("NSE Financial Results", "NSE", "https://nsearchives.nseindia.com/content/RSS/Financial_Results.xml", 120),
+    ("NSE Announcements", "NSE", "https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml", 700),
+    ("BSE Announcements", "BSE", "https://www.bseindia.com/data/xml/announcements.xml", 1800),
+]
+
+EVENT_CATEGORIES = [
+    "Financial Release",
+    "Stock Split",
+    "Buyback",
+    "Dividend",
+    "Bonus / Rights",
+    "Fund Raising / Issue",
+    "Acquisition / M&A",
+    "Board Meeting / AGM",
+    "Other Corporate Event",
+]
+
+
+def _classify_event_type(text: str) -> str:
+    t = (text or "").lower()
+    if re.search(r"sub-?division|stock split|face value split|split.*from rs", t):
+        return "Stock Split"
+    if re.search(r"buyback|buy-back|buy back|tender offer", t):
+        return "Buyback"
+    if re.search(r"financial result|unaudited financial|audited financial|quarterly result|quarter ended|half year ended|limited review|relating to:(first|second|third|fourth|annual)", t):
+        return "Financial Release"
+    if re.search(r"\bbonus\b|rights issue|\brights\s+[0-9]", t):
+        return "Bonus / Rights"
+    if "dividend" in t:
+        return "Dividend"
+    if re.search(r"fund ?raising|\bqip\b|preferential|allotment|debenture|\bncd\b|warrant|\bfpo\b|\bipo\b", t):
+        return "Fund Raising / Issue"
+    if re.search(r"acquir|acquisition|merger|amalgamation|demerger|joint venture|incorporat.*subsidiary|order win|letter of award", t):
+        return "Acquisition / M&A"
+    if re.search(r"board meeting|\bagm\b|\begm\b|postal ballot|general meeting|book closure|trading window|outcome of board", t):
+        return "Board Meeting / AGM"
+    return "Other Corporate Event"
+
+
+def _parse_exchange_dt(raw: str, ist_tz: timezone) -> Optional[datetime]:
+    s = re.sub(r"\s+", " ", (raw or "").strip())
+    if not s:
+        return None
+    for fmt in ("%d-%b-%Y %H:%M:%S", "%d-%b-%Y", "%d %b %Y %H:%M:%S"):
+        try:
+            dt = datetime.strptime(s, fmt)
+            return dt.replace(tzinfo=ist_tz)
+        except Exception:
+            pass
+    try:
+        dt = parsedate_to_datetime(s)
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=ist_tz)
+        return dt.astimezone(ist_tz)
+    except Exception:
+        return None
+
+
+def _norm_ev_co_name(s: str) -> str:
+    txt = str(s or "").upper()
+    txt = re.sub(r"\b(LIMITED|LTD|PRIVATE|PVT|INDIA|IND|CORP|CORPORATION|CO)\b", "", txt)
+    return re.sub(r"[^A-Z0-9]", "", txt)
+
+
+def _stream_single_event_feed(source_name: str, exchange: str, url: str, max_items: int) -> List[Dict[str, Any]]:
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    out: List[Dict[str, Any]] = []
+    resp = None
+    try:
+        resp = requests.get(url, headers=headers, timeout=16, stream=True)
+        resp.raise_for_status()
+        resp.raw.decode_content = True
+        for _, elem in ET.iterparse(resp.raw, events=("end",)):
+            tag = elem.tag.split("}")[-1]
+            if tag == "item":
+                def _txt_of(child_name: str) -> str:
+                    ch = elem.find(child_name)
+                    if ch is None:
+                        return ""
+                    return "".join(ch.itertext()).strip()
+
+                raw_title = _strip_news_html(_txt_of("title"), 240)
+                if raw_title:
+                    bse_code = ""
+                    company_name = raw_title
+                    skip_item = False
+                    if exchange == "BSE":
+                        m_bse = re.search(r"\((\d{6})\)\s*$", raw_title)
+                        if m_bse:
+                            bse_code = m_bse.group(1)
+                            company_name = raw_title[:m_bse.start()].strip()
+                        elif re.search(r"\(\d{7,}\)\s*$", raw_title):
+                            skip_item = True
+                    else:
+                        m_nse = re.match(r"^(.*?)\s*-\s*Ex-Date:", company_name)
+                        if m_nse:
+                            company_name = m_nse.group(1).strip()
+
+                    if not skip_item:
+                        desc_clean = _strip_news_html(_txt_of("description"), 240) or raw_title
+                        link = _txt_of("link") or "#"
+                        dt_obj = _parse_exchange_dt(_txt_of("pubDate"), ist_tz)
+                        ts_unix = int(dt_obj.timestamp()) if dt_obj is not None else 0
+                        filed_at = dt_obj.strftime("%d %b, %H:%M IST") if dt_obj is not None else "Latest"
+                        filed_iso = dt_obj.date().isoformat() if dt_obj is not None else ""
+
+                        event_date = filed_iso
+                        is_scheduled = False
+                        combined_raw = f"{raw_title} {desc_clean}"
+                        m_act = re.search(r"(?:Ex-Date|Meeting Date|RECORD DATE)\s*:\s*([0-9]{2}-[A-Za-z]{3}-[0-9]{4})", combined_raw)
+                        if m_act:
+                            act_dt = _parse_exchange_dt(m_act.group(1), ist_tz)
+                            if act_dt is not None:
+                                event_date = act_dt.date().isoformat()
+                                is_scheduled = True
+
+                        ev_type = _classify_event_type(combined_raw)
+                        out.append({
+                            "company": company_name,
+                            "bseCode": bse_code,
+                            "exchange": exchange,
+                            "source": source_name,
+                            "eventType": ev_type,
+                            "summary": desc_clean,
+                            "link": link,
+                            "filedAt": filed_at,
+                            "filedDateIst": filed_iso,
+                            "eventDate": event_date,
+                            "isScheduled": is_scheduled,
+                            "ts": ts_unix,
+                        })
+                elem.clear()
+                if len(out) >= max_items:
+                    break
+    except Exception:
+        pass
+    finally:
+        if resp is not None:
+            try:
+                resp.close()
+            except Exception:
+                pass
+    return out
+
+
+@st.cache_data(ttl=180, show_spinner=False)
+def fetch_corporate_events() -> Dict[str, Any]:
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    raw_all: List[Dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        futs = [ex.submit(_stream_single_event_feed, s, exch, u, mx) for s, exch, u, mx in EVENT_FEEDS]
+        for fut in as_completed(futs):
+            try:
+                raw_all.extend(fut.result())
+            except Exception:
+                pass
+
+    seen = set()
+    deduped = []
+    for ev in raw_all:
+        key = f"{ev['exchange']}|{_norm_ev_co_name(ev['company'])}|{ev['eventType']}|{ev['eventDate']}|{ev['summary'][:45]}"
+        if key not in seen:
+            seen.add(key)
+            deduped.append(ev)
+
+    priority_cats = {"Stock Split", "Buyback", "Financial Release", "Dividend", "Bonus / Rights"}
+    mid_cats = {"Fund Raising / Issue", "Acquisition / M&A", "Board Meeting / AGM"}
+
+    def _prio_key(ev: Dict[str, Any]) -> tuple[int, int]:
+        grp = 0 if ev["eventType"] in priority_cats else (1 if ev["eventType"] in mid_cats else 2)
+        return (grp, -int(ev["ts"]))
+
+    curated = sorted(deduped, key=_prio_key)[:500]
+    curated.sort(key=lambda x: int(x["ts"]), reverse=True)
+    return {
+        "updatedAt": datetime.now(ist_tz).strftime("%Y-%m-%d %H:%M:%S IST"),
+        "events": curated,
+    }
+
+
+def _reset_events_cb() -> None:
+    st.session_state["ev_search"] = ""
+    st.session_state["ev_cat"] = "All Event Categories"
+    st.session_state["ev_ex"] = "All Feeds (NSE & BSE)"
+    st.session_state["ev_mcap"] = "All Filings (Matched + Unmatched)"
+    st.session_state["ev_sec"] = "All Sectors"
+    st.session_state["ev_date_preset"] = "All Available Dates"
+    st.session_state["ev_date_from"] = None
+    st.session_state["ev_date_to"] = None
+
+
+def _apply_ev_date_preset_cb() -> None:
+    preset = st.session_state.get("ev_date_preset", "All Available Dates")
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    today_ist = datetime.now(ist_tz).date()
+    if preset == "All Available Dates":
+        st.session_state["ev_date_from"] = None
+        st.session_state["ev_date_to"] = None
+    elif preset == "Today (IST)":
+        st.session_state["ev_date_from"] = today_ist
+        st.session_state["ev_date_to"] = today_ist
+    elif preset == "Upcoming Ex / Meeting Dates":
+        st.session_state["ev_date_from"] = today_ist
+        st.session_state["ev_date_to"] = None
+    elif preset == "Last 3 Days":
+        st.session_state["ev_date_from"] = today_ist - timedelta(days=2)
+        st.session_state["ev_date_to"] = today_ist
+    elif preset == "Last 7 Days":
+        st.session_state["ev_date_from"] = today_ist - timedelta(days=6)
+        st.session_state["ev_date_to"] = today_ist
+
+
+def _on_ev_custom_date_cb() -> None:
+    st.session_state["ev_date_preset"] = "Custom Date Range"
+
+
 def _init_widget_state() -> None:
     defaults = {
         "k_search": "",
@@ -507,6 +727,14 @@ def _init_widget_state() -> None:
         "news_date_preset": "All Available Dates",
         "news_date_from": None,
         "news_date_to": None,
+        "ev_search": "",
+        "ev_cat": "All Event Categories",
+        "ev_ex": "All Feeds (NSE & BSE)",
+        "ev_mcap": "All Filings (Matched + Unmatched)",
+        "ev_sec": "All Sectors",
+        "ev_date_preset": "All Available Dates",
+        "ev_date_from": None,
+        "ev_date_to": None,
         "a_thr_in": 0.0,
     }
     for k, v in defaults.items():
@@ -650,13 +878,14 @@ def main() -> None:
     trig_cnt = sum(1 for a, ev in alert_evals if a.get("enabled", True) is not False and ev["triggered"])
 
     # Slim single-row top navigation & actions bar (zero bulky upper headers/filters)
-    nav_keys = ["screener", "signals", "fii", "pledge", "unpledge", "news", "deepdive", "alerts"]
+    nav_keys = ["screener", "signals", "fii", "pledge", "unpledge", "events", "news", "deepdive", "alerts"]
     nav_labels = {
         "screener": "📊 Screener",
         "signals": f"🎯 Signals ({buy_cnt:,} B · {sell_cnt:,} S)",
         "fii": "🏦 FII / DII",
         "pledge": "🔒 Pledge",
         "unpledge": "🔓 Unpledge",
+        "events": "📅 Events",
         "news": "📰 News",
         "deepdive": "🔍 Deep Dive",
         "alerts": f"🔔 Alerts ({trig_cnt} Hit)" if trig_cnt else f"🔔 Alerts ({len(alerts)})",
@@ -919,6 +1148,33 @@ def main() -> None:
             unpl_de_max = uc2.number_input("Max Debt/Eq", step=0.1, key="unpl_de_max", placeholder="0.5")
             unpl_p_min = uc1.number_input("Min Price ₹", step=10.0, key="unpl_p_min", placeholder="50")
             unpl_p_max = uc2.number_input("Max Price ₹", step=10.0, key="unpl_p_max", placeholder="2000")
+
+        elif view == "events":
+            eh1, eh2 = st.columns([2, 1])
+            eh1.markdown("**Corporate Events Filters**")
+            eh2.button("↺ Reset", key="btn_reset_events", on_click=_reset_events_cb, use_container_width=True)
+            st.caption("Financial results, splits, buybacks & corporate actions")
+            ev_search = st.text_input("Search Company / Symbol / Purpose", key="ev_search", placeholder="TCS, Bosch, Split, Buyback, Q3...")
+            ev_cat = st.selectbox("Event Category", ["All Event Categories"] + EVENT_CATEGORIES, key="ev_cat")
+            ev_ex = st.selectbox("Exchange Feed", ["All Feeds (NSE & BSE)", "NSE India Filings", "BSE India Filings"], key="ev_ex")
+            ev_mcap = st.selectbox(
+                "Company Market Cap",
+                ["All Filings (Matched + Unmatched)", "Matched Listed Equity Only", "Large Cap (> ₹20,000 Cr)", "Mid Cap (₹5,000 – ₹20,000 Cr)", "Small Cap (< ₹5,000 Cr)"],
+                key="ev_mcap",
+            )
+            ev_sec = st.selectbox("Sector", sectors, key="ev_sec")
+            ev_date_preset = st.selectbox(
+                "Event / Filing Date Range",
+                ["All Available Dates", "Today (IST)", "Upcoming Ex / Meeting Dates", "Last 3 Days", "Last 7 Days", "Custom Date Range"],
+                key="ev_date_preset",
+                on_change=_apply_ev_date_preset_cb,
+            )
+            ed1, ed2 = st.columns(2)
+            ev_date_from = ed1.date_input("From Date", key="ev_date_from", on_change=_on_ev_custom_date_cb)
+            ev_date_to = ed2.date_input("To Date", key="ev_date_to", on_change=_on_ev_custom_date_cb)
+            if st.button("↻ Sync Live Events", use_container_width=True):
+                fetch_corporate_events.clear()
+                st.rerun()
 
         elif view == "news":
             nh1, nh2 = st.columns([2, 1])
@@ -1979,6 +2235,140 @@ def main() -> None:
             _render_news_region(dom_all, "🇮🇳 Domestic (India NSE/BSE) Markets", "India")
         with tab_intl:
             _render_news_region(intl_all, "🌍 International & Global Markets", "Global")
+
+    # =========================================================================
+    # VIEW: CORPORATE EVENTS (RESULTS, SPLITS, BUYBACKS, DIVIDENDS & ACTIONS)
+    # =========================================================================
+    elif view == "events":
+        ev_l, ev_r = st.columns([4.5, 1.3])
+        with st.spinner("Fetching live NSE & BSE corporate filings (results, splits, buybacks, dividends & board meetings)..."):
+            ev_bundle = fetch_corporate_events()
+        raw_events = ev_bundle.get("events", [])
+        ev_l.caption(
+            f"Live corporate events across all NSE & BSE companies · Updated: **{ev_bundle.get('updatedAt', '—')}**"
+        )
+        if ev_r.button("↻ Refresh Events", use_container_width=True, key="btn_refresh_ev_top"):
+            fetch_corporate_events.clear()
+            st.rerun()
+
+        # Enrich events against companies_master.csv by BSE code or normalized company name
+        by_bse_ev: Dict[str, Any] = {}
+        by_name_ev: Dict[str, Any] = {}
+        for _, cr in df_raw.iterrows():
+            bc = str(cr.get("bseCode") or "").strip()
+            if bc:
+                by_bse_ev.setdefault(bc, cr)
+            nk = _norm_ev_co_name(str(cr.get("name") or ""))
+            if len(nk) >= 4:
+                by_name_ev.setdefault(nk, cr)
+
+        ist_today_iso = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+        ev_q = str(ev_search or "").strip().lower()
+        ev_from_iso = ev_date_from.isoformat() if ev_date_from is not None else ""
+        ev_to_iso = ev_date_to.isoformat() if ev_date_to is not None else ""
+        has_ev_date = (ev_date_preset != "All Available Dates") or bool(ev_from_iso) or bool(ev_to_iso)
+
+        matched_rows: List[Dict[str, Any]] = []
+        for ev in raw_events:
+            co_row = None
+            if ev.get("bseCode") and ev["bseCode"] in by_bse_ev:
+                co_row = by_bse_ev[ev["bseCode"]]
+            if co_row is None:
+                nk = _norm_ev_co_name(ev.get("company", ""))
+                if nk in by_name_ev:
+                    co_row = by_name_ev[nk]
+
+            sym = str(co_row["primarySymbol"]).strip() if co_row is not None and pd.notna(co_row.get("primarySymbol")) else ""
+            sec = str(co_row["sector"]).strip() if co_row is not None and pd.notna(co_row.get("sector")) else "—"
+            mcap_v = float(co_row["marketCapCr"]) if co_row is not None and pd.notna(co_row.get("marketCapCr")) else None
+            price_v = float(co_row["price"]) if co_row is not None and pd.notna(co_row.get("price")) else None
+
+            if ev_cat != "All Event Categories" and ev["eventType"] != ev_cat:
+                continue
+            if ev_ex == "NSE India Filings" and ev["exchange"] != "NSE":
+                continue
+            if ev_ex == "BSE India Filings" and ev["exchange"] != "BSE":
+                continue
+            if ev_mcap == "Matched Listed Equity Only" and not sym:
+                continue
+            elif ev_mcap == "Large Cap (> ₹20,000 Cr)" and not (mcap_v is not None and mcap_v > 20000):
+                continue
+            elif ev_mcap == "Mid Cap (₹5,000 – ₹20,000 Cr)" and not (mcap_v is not None and 5000 <= mcap_v <= 20000):
+                continue
+            elif ev_mcap == "Small Cap (< ₹5,000 Cr)" and not (mcap_v is not None and mcap_v < 5000):
+                continue
+            if ev_sec != "All Sectors" and sec != ev_sec:
+                continue
+            if has_ev_date:
+                d_key = ev.get("eventDate") or ev.get("filedDateIst") or ""
+                if not d_key:
+                    continue
+                if ev_date_preset == "Upcoming Ex / Meeting Dates":
+                    if not (ev.get("isScheduled") and d_key >= ist_today_iso):
+                        continue
+                else:
+                    if ev_from_iso and d_key < ev_from_iso:
+                        continue
+                    if ev_to_iso and d_key > ev_to_iso:
+                        continue
+            if ev_q:
+                hay = f"{ev['company']} {sym} {ev['bseCode']} {ev['eventType']} {ev['summary']} {sec}".lower()
+                if ev_q not in hay:
+                    continue
+
+            matched_rows.append({
+                "Symbol": sym or "—",
+                "Company": ev["company"],
+                "Event Category": ev["eventType"],
+                "Exch": ev["exchange"],
+                "Feed": ev["source"],
+                "Ex / Event Date": ev.get("eventDate") or "—",
+                "Filed (IST)": ev.get("filedAt") or "—",
+                "Purpose / Details": ev.get("summary") or "",
+                "Sector": sec,
+                "MCap (Cr)": mcap_v,
+                "Price (₹)": price_v,
+                "Filing": ev.get("link") or "#",
+                "_scheduled": bool(ev.get("isScheduled")),
+                "_eventDate": ev.get("eventDate") or "",
+            })
+
+        fin_cnt = sum(1 for r in matched_rows if r["Event Category"] == "Financial Release")
+        split_cnt = sum(1 for r in matched_rows if r["Event Category"] in ("Stock Split", "Bonus / Rights"))
+        buy_div_cnt = sum(1 for r in matched_rows if r["Event Category"] in ("Buyback", "Dividend"))
+        upc_cnt = sum(1 for r in matched_rows if r["_scheduled"] and r["_eventDate"] >= ist_today_iso)
+
+        ek1, ek2, ek3, ek4, ek5 = st.columns(5)
+        ek1.metric("Matching Events", f"{len(matched_rows):,}", f"Out of {len(raw_events):,} NSE & BSE filings")
+        ek2.metric("Financial Releases", f"{fin_cnt:,}", "Results & earnings board meets")
+        ek3.metric("Splits / Bonus & Rights", f"{split_cnt:,}", "Sub-divisions, bonus & rights")
+        ek4.metric("Buybacks & Dividends", f"{buy_div_cnt:,}", "Buybacks & dividend payouts")
+        ek5.metric("Upcoming Ex / Meetings", f"{upc_cnt:,}", "Scheduled from today onwards")
+
+        if matched_rows:
+            ev_df = pd.DataFrame(matched_rows).drop(columns=["_scheduled", "_eventDate"])
+            et1, et2 = st.columns([4.5, 1.3])
+            et1.subheader(f"All Companies Corporate Events ({len(ev_df):,})")
+            et2.download_button(
+                "⬇ Export Events CSV",
+                data=ev_df.to_csv(index=False).encode("utf-8"),
+                file_name=f"nse_bse_corporate_events_{len(ev_df)}.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+            st.dataframe(
+                ev_df,
+                use_container_width=True,
+                height=560,
+                hide_index=True,
+                column_config={
+                    "MCap (Cr)": st.column_config.NumberColumn("MCap (Cr)", format="₹%.1f"),
+                    "Price (₹)": st.column_config.NumberColumn("Price (₹)", format="₹%.2f"),
+                    "Filing": st.column_config.LinkColumn("Filing", display_text="PDF ↗"),
+                },
+            )
+        else:
+            st.info("No NSE/BSE corporate events match your current sidebar filters. Click Reset in the left sidebar.")
 
     # =========================================================================
     # VIEW 3: COMPANY DEEP DIVE
