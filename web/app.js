@@ -36,6 +36,15 @@
     newsRegion: "domestic",
     newsData: null,
     newsLoaded: false,
+    eventsRaw: [],
+    eventsEnriched: [],
+    eventsFiltered: [],
+    eventsDigest: null,
+    eventsLoaded: false,
+    evSortKey: "tsUnix",
+    evSortDir: "desc",
+    evPage: 1,
+    evPageSize: 50,
     alerts: [],
     alertNotify: false,
     activeCompany: null,
@@ -582,6 +591,7 @@
     if ($("view-fii")) $("view-fii").classList.toggle("hidden", view !== "fii");
     if ($("view-pledge")) $("view-pledge").classList.toggle("hidden", view !== "pledge");
     if ($("view-unpledge")) $("view-unpledge").classList.toggle("hidden", view !== "unpledge");
+    if ($("view-events")) $("view-events").classList.toggle("hidden", view !== "events");
     if ($("view-news")) $("view-news").classList.toggle("hidden", view !== "news");
     if ($("view-alerts")) $("view-alerts").classList.toggle("hidden", view !== "alerts");
     $("sidebar-screener").classList.toggle("hidden", view !== "screener");
@@ -589,6 +599,7 @@
     if ($("sidebar-fii")) $("sidebar-fii").classList.toggle("hidden", view !== "fii");
     if ($("sidebar-pledge")) $("sidebar-pledge").classList.toggle("hidden", view !== "pledge");
     if ($("sidebar-unpledge")) $("sidebar-unpledge").classList.toggle("hidden", view !== "unpledge");
+    if ($("sidebar-events")) $("sidebar-events").classList.toggle("hidden", view !== "events");
     if ($("sidebar-news")) $("sidebar-news").classList.toggle("hidden", view !== "news");
     if ($("sidebar-alerts")) $("sidebar-alerts").classList.toggle("hidden", view !== "alerts");
     $("nav-tab-screener").classList.toggle("active", view === "screener");
@@ -596,8 +607,10 @@
     if ($("nav-tab-fii")) $("nav-tab-fii").classList.toggle("active", view === "fii");
     if ($("nav-tab-pledge")) $("nav-tab-pledge").classList.toggle("active", view === "pledge");
     if ($("nav-tab-unpledge")) $("nav-tab-unpledge").classList.toggle("active", view === "unpledge");
+    if ($("nav-tab-events")) $("nav-tab-events").classList.toggle("active", view === "events");
     if ($("nav-tab-news")) $("nav-tab-news").classList.toggle("active", view === "news");
     if ($("nav-tab-alerts")) $("nav-tab-alerts").classList.toggle("active", view === "alerts");
+    if (view === "events" && !state.eventsLoaded) loadCorporateEvents(false);
     if (view === "news" && !state.newsLoaded) loadMarketNews(false);
     if (window.location.hash !== "#" + view) {
       history.replaceState(null, "", "#" + view);
@@ -1287,6 +1300,10 @@
       applyFiiFilters();
       applyPledgeFilters();
       applyUnpledgeFilters();
+      if (state.eventsLoaded) {
+        enrichCorporateEvents();
+        applyEventFilters();
+      }
       await loadAlerts();
       evaluateAllAlerts(false);
       $("sync-status").textContent = `● ${fmtInt(state.all.length)}`;
@@ -2510,6 +2527,267 @@
     });
   }
 
+  function normCoName(s) {
+    return String(s || "")
+      .toUpperCase()
+      .replace(/\b(LIMITED|LTD|PRIVATE|PVT|INDIA|IND|CORP|CORPORATION|CO)\b/g, "")
+      .replace(/[^A-Z0-9]/g, "");
+  }
+
+  function buildEventLookup() {
+    const byBse = new Map();
+    const byName = new Map();
+    for (const c of state.all) {
+      if (c.bseCode) byBse.set(String(c.bseCode).trim(), c);
+      const nk = normCoName(c.name);
+      if (nk && nk.length >= 4 && !byName.has(nk)) byName.set(nk, c);
+    }
+    return { byBse, byName };
+  }
+
+  function enrichCorporateEvents() {
+    const { byBse, byName } = buildEventLookup();
+    const evSectorSel = $("ev-sector");
+    if (evSectorSel && evSectorSel.options.length <= 1 && state.all.length) {
+      const secs = Array.from(new Set(state.all.map((c) => c.sector).filter(Boolean))).sort();
+      secs.forEach((s) => {
+        const opt = document.createElement("option");
+        opt.value = s;
+        opt.textContent = s;
+        evSectorSel.appendChild(opt);
+      });
+    }
+    state.eventsEnriched = (state.eventsRaw || []).map((ev) => {
+      let matched = null;
+      if (ev.bseCode && byBse.has(String(ev.bseCode).trim())) matched = byBse.get(String(ev.bseCode).trim());
+      if (!matched) {
+        const nk = normCoName(ev.company);
+        if (nk && byName.has(nk)) matched = byName.get(nk);
+      }
+      return {
+        ...ev,
+        matchedId: matched ? matched.id : null,
+        primarySymbol: matched ? matched.primarySymbol : "",
+        sector: matched ? (matched.sector || "—") : "—",
+        marketCapCr: matched && matched.marketCapCr != null ? Number(matched.marketCapCr) : null,
+        price: matched && matched.price != null ? Number(matched.price) : null,
+      };
+    });
+  }
+
+  async function loadCorporateEvents(force = false) {
+    if ($("ev-updated-lbl")) $("ev-updated-lbl").textContent = force ? "Syncing NSE & BSE filings…" : "Loading live events…";
+    try {
+      const res = await fetch(force ? "/api/events?refresh=1" : "/api/events");
+      const data = await res.json();
+      if (data && data.ok) {
+        state.eventsRaw = data.events || [];
+        state.eventsDigest = data.digest || {};
+        state.eventsLoaded = true;
+        if ($("ev-updated-lbl")) $("ev-updated-lbl").textContent = `Updated: ${(data.fetchedAt || "").replace("T", " ")}`;
+        enrichCorporateEvents();
+        applyEventFilters();
+      }
+    } catch (err) {
+      if ($("ev-updated-lbl")) $("ev-updated-lbl").textContent = "Failed to load corporate events";
+    }
+  }
+
+  function applyEventDatePreset() {
+    const preset = $("ev-date-preset") ? $("ev-date-preset").value : "ALL";
+    const fromEl = $("ev-date-from");
+    const toEl = $("ev-date-to");
+    if (!fromEl || !toEl) return;
+    const today = shiftIstDateKey(0);
+    if (preset === "ALL") {
+      fromEl.value = "";
+      toEl.value = "";
+    } else if (preset === "TODAY") {
+      fromEl.value = today;
+      toEl.value = today;
+    } else if (preset === "UPCOMING") {
+      fromEl.value = today;
+      toEl.value = "";
+    } else if (preset === "3D") {
+      fromEl.value = shiftIstDateKey(2);
+      toEl.value = today;
+    } else if (preset === "7D") {
+      fromEl.value = shiftIstDateKey(6);
+      toEl.value = today;
+    }
+    applyEventFilters();
+  }
+
+  function applyEventFilters() {
+    if (!state.eventsLoaded) return;
+    const q = ($("ev-search") ? $("ev-search").value : "").trim().toLowerCase();
+    const cat = $("ev-type") ? $("ev-type").value : "ALL";
+    const ex = $("ev-exchange") ? $("ev-exchange").value : "ALL";
+    const mcap = $("ev-mcap") ? $("ev-mcap").value : "ALL";
+    const sec = $("ev-sector") ? $("ev-sector").value : "ALL";
+    const datePreset = $("ev-date-preset") ? $("ev-date-preset").value : "ALL";
+    const dateFrom = $("ev-date-from") ? $("ev-date-from").value : "";
+    const dateTo = $("ev-date-to") ? $("ev-date-to").value : "";
+    const todayIst = shiftIstDateKey(0);
+    const hasDate = datePreset !== "ALL" || Boolean(dateFrom) || Boolean(dateTo);
+
+    document.querySelectorAll("#ev-quick-pills .preset-chip").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-ev-pill") === cat);
+    });
+
+    state.eventsFiltered = state.eventsEnriched.filter((ev) => {
+      if (cat !== "ALL" && ev.eventType !== cat) return false;
+      if (ex !== "ALL" && ev.exchange !== ex) return false;
+      if (mcap === "MATCHED" && !ev.matchedId) return false;
+      if (mcap === "LARGE" && !(ev.marketCapCr != null && ev.marketCapCr > 20000)) return false;
+      if (mcap === "MID" && !(ev.marketCapCr != null && ev.marketCapCr >= 5000 && ev.marketCapCr <= 20000)) return false;
+      if (mcap === "SMALL" && !(ev.marketCapCr != null && ev.marketCapCr < 5000)) return false;
+      if (sec !== "ALL" && ev.sector !== sec) return false;
+      if (hasDate) {
+        const dKey = ev.eventDate || ev.filedDateIst || "";
+        if (!dKey) return false;
+        if (datePreset === "UPCOMING") {
+          if (!ev.isScheduled || dKey < todayIst) return false;
+        } else {
+          if (dateFrom && dKey < dateFrom) return false;
+          if (dateTo && dKey > dateTo) return false;
+        }
+      }
+      if (q) {
+        const hay = `${ev.company} ${ev.primarySymbol} ${ev.bseCode} ${ev.eventType} ${ev.summary} ${ev.sector}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const finCnt = state.eventsFiltered.filter((x) => x.eventType === "Financial Release").length;
+    const splitBonusCnt = state.eventsFiltered.filter((x) => x.eventType === "Stock Split" || x.eventType === "Bonus / Rights").length;
+    const buyDivCnt = state.eventsFiltered.filter((x) => x.eventType === "Buyback" || x.eventType === "Dividend").length;
+    const upcCnt = state.eventsFiltered.filter((x) => x.isScheduled && (x.eventDate || "") >= todayIst).length;
+
+    $("ev-kpi-total").textContent = fmtInt(state.eventsFiltered.length);
+    $("ev-kpi-shown").textContent = `Out of ${fmtInt(state.eventsEnriched.length)} NSE & BSE filings`;
+    $("ev-kpi-fin").textContent = fmtInt(finCnt);
+    $("ev-kpi-split").textContent = fmtInt(splitBonusCnt);
+    $("ev-kpi-buyback").textContent = fmtInt(buyDivCnt);
+    $("ev-kpi-upcoming").textContent = fmtInt(upcCnt);
+
+    sortEvents();
+    state.evPage = 1;
+    renderEventsTable();
+  }
+
+  function sortEvents() {
+    const key = state.evSortKey;
+    const dir = state.evSortDir === "asc" ? 1 : -1;
+    state.eventsFiltered.sort((a, b) => {
+      const va = a[key];
+      const vb = b[key];
+      if (va == null && vb == null) return 0;
+      if (va == null || va === "") return 1;
+      if (vb == null || vb === "") return -1;
+      if (typeof va === "number" && typeof vb === "number") return (va - vb) * dir;
+      return String(va).localeCompare(String(vb)) * dir;
+    });
+  }
+
+  function evBadgeClass(tp) {
+    if (tp === "Financial Release") return "ev-fin";
+    if (tp === "Stock Split") return "ev-split";
+    if (tp === "Buyback") return "ev-buyback";
+    if (tp === "Dividend") return "ev-div";
+    if (tp === "Bonus / Rights") return "ev-bonus";
+    if (tp === "Fund Raising / Issue") return "ev-fund";
+    if (tp === "Acquisition / M&A") return "ev-ma";
+    if (tp === "Board Meeting / AGM") return "ev-board";
+    return "ev-other";
+  }
+
+  function renderEventsTable() {
+    const body = $("events-table-body");
+    if (!body) return;
+    const total = state.eventsFiltered.length;
+    const totalPages = Math.max(1, Math.ceil(total / state.evPageSize));
+    if (state.evPage > totalPages) state.evPage = totalPages;
+    const start = (state.evPage - 1) * state.evPageSize;
+    const slice = state.eventsFiltered.slice(start, start + state.evPageSize);
+
+    $("ev-range-info").textContent = total
+      ? `Showing ${start + 1}–${start + slice.length} of ${fmtInt(total)} events`
+      : "No corporate events match current filters";
+    $("ev-page-indicator").textContent = `Page ${state.evPage} / ${totalPages}`;
+    $("btn-ev-prev").disabled = state.evPage <= 1;
+    $("btn-ev-next").disabled = state.evPage >= totalPages;
+
+    document.querySelectorAll("#events-table thead th[data-ev-sort]").forEach((th) => {
+      th.classList.remove("sorted-asc", "sorted-desc");
+      if (th.getAttribute("data-ev-sort") === state.evSortKey) {
+        th.classList.add(state.evSortDir === "asc" ? "sorted-asc" : "sorted-desc");
+      }
+    });
+
+    if (!slice.length) {
+      body.innerHTML = `<tr><td colspan="9" class="muted" style="text-align:center;padding:24px;">No matching NSE/BSE events found. Click Reset to view all filings.</td></tr>`;
+      return;
+    }
+
+    body.innerHTML = slice.map((ev) => {
+      const clickable = ev.matchedId ? `data-ev-coid="${escapeHtml(ev.matchedId)}" style="cursor:pointer;"` : "";
+      const symTag = ev.primarySymbol ? escapeHtml(ev.primarySymbol) : escapeHtml(ev.company);
+      const subLine = ev.primarySymbol
+        ? `${escapeHtml(ev.company)}${ev.sector && ev.sector !== "—" ? " · " + escapeHtml(ev.sector) : ""}`
+        : (ev.bseCode ? `BSE ${escapeHtml(ev.bseCode)}` : escapeHtml(ev.source));
+      const exCls = ev.exchange === "NSE" ? "badge-nse" : "badge-bse";
+      const shortFeed = (ev.source || "").replace(/^NSE\s+|^BSE\s+/i, "").replace(/Announcements/i, "Filings");
+      const dateStr = ev.eventDate || "—";
+      const schedTag = ev.isScheduled ? ' <span class="badge badge-dual" style="font-size:9px;">Sched</span>' : "";
+      const filedShort = (ev.filedAt || "—").replace(/\s+IST$/, "");
+      return `
+        <tr>
+          <td class="sticky-col" ${clickable} title="${escapeHtml(ev.company)}">
+            <div class="ev-co-title">${symTag}</div>
+            <div class="ev-co-sub">${subLine}</div>
+          </td>
+          <td><span class="ev-badge ${evBadgeClass(ev.eventType)}">${escapeHtml(ev.eventType)}</span></td>
+          <td><span class="badge ${exCls}">${escapeHtml(ev.exchange)}</span><div class="co-codes">${escapeHtml(shortFeed)}</div></td>
+          <td><strong>${escapeHtml(dateStr)}</strong>${schedTag}</td>
+          <td class="muted">${escapeHtml(filedShort)}</td>
+          <td style="white-space:normal;min-width:190px;max-width:255px;line-height:1.3;">${escapeHtml(ev.summary)}</td>
+          <td class="num">${ev.marketCapCr != null ? fmtCr(ev.marketCapCr) : "—"}</td>
+          <td class="num">${ev.price != null ? "₹" + fmtNum(ev.price, 0) : "—"}</td>
+          <td><a class="btn btn-secondary btn-sm" href="${escapeHtml(ev.link || "#")}" target="_blank" rel="noopener">PDF ↗</a></td>
+        </tr>`;
+    }).join("");
+
+    body.querySelectorAll("td[data-ev-coid]").forEach((td) => {
+      td.addEventListener("click", () => {
+        const co = state.all.find((x) => x.id === td.getAttribute("data-ev-coid"));
+        if (co) openCompanyDrawer(co);
+      });
+    });
+  }
+
+  function exportEventsCsv() {
+    const headers = ["Company", "MatchedSymbol", "BSECode", "EventCategory", "Exchange", "FeedSource", "EventOrExDate", "FiledIST", "MarketCapCr", "PriceINR", "Details", "FilingURL"];
+    const esc = (v) => {
+      const s = v == null ? "" : String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const rows = [headers.join(",")];
+    for (const ev of state.eventsFiltered) {
+      rows.push([
+        ev.company, ev.primarySymbol, ev.bseCode, ev.eventType, ev.exchange, ev.source,
+        ev.eventDate, ev.filedAt, ev.marketCapCr ?? "", ev.price ?? "", ev.summary, ev.link
+      ].map(esc).join(","));
+    }
+    const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `nse_bse_corporate_events_${state.eventsFiltered.length}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
   function wireEvents() {
     let timer = null;
     const debounceFilter = () => {
@@ -2587,6 +2865,7 @@
     if ($("nav-tab-fii")) $("nav-tab-fii").addEventListener("click", () => switchView("fii"));
     if ($("nav-tab-pledge")) $("nav-tab-pledge").addEventListener("click", () => switchView("pledge"));
     if ($("nav-tab-unpledge")) $("nav-tab-unpledge").addEventListener("click", () => switchView("unpledge"));
+    if ($("nav-tab-events")) $("nav-tab-events").addEventListener("click", () => switchView("events"));
     if ($("nav-tab-news")) $("nav-tab-news").addEventListener("click", () => switchView("news"));
     if ($("nav-tab-alerts")) $("nav-tab-alerts").addEventListener("click", () => switchView("alerts"));
 
@@ -2857,6 +3136,78 @@
       if ($("news-date-to")) $("news-date-to").value = "";
       renderNewsView();
     });
+
+    // Corporate Events Controls
+    if ($("btn-refresh-events")) $("btn-refresh-events").addEventListener("click", () => loadCorporateEvents(true));
+    if ($("btn-refresh-events-main")) $("btn-refresh-events-main").addEventListener("click", () => loadCorporateEvents(true));
+    if ($("btn-export-events")) $("btn-export-events").addEventListener("click", exportEventsCsv);
+    let evTimer = null;
+    if ($("ev-search")) $("ev-search").addEventListener("input", () => {
+      clearTimeout(evTimer);
+      evTimer = setTimeout(applyEventFilters, 150);
+    });
+    ["ev-type", "ev-exchange", "ev-mcap", "ev-sector"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("change", applyEventFilters);
+    });
+    if ($("ev-date-preset")) $("ev-date-preset").addEventListener("change", applyEventDatePreset);
+    ["ev-date-from", "ev-date-to"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("change", () => {
+        if ($("ev-date-preset")) $("ev-date-preset").value = "CUSTOM";
+        applyEventFilters();
+      });
+    });
+    if ($("btn-reset-events")) $("btn-reset-events").addEventListener("click", () => {
+      if ($("ev-search")) $("ev-search").value = "";
+      if ($("ev-type")) $("ev-type").value = "ALL";
+      if ($("ev-exchange")) $("ev-exchange").value = "ALL";
+      if ($("ev-mcap")) $("ev-mcap").value = "ALL";
+      if ($("ev-sector")) $("ev-sector").value = "ALL";
+      if ($("ev-date-preset")) $("ev-date-preset").value = "ALL";
+      if ($("ev-date-from")) $("ev-date-from").value = "";
+      if ($("ev-date-to")) $("ev-date-to").value = "";
+      applyEventFilters();
+    });
+    document.querySelectorAll("#ev-quick-pills .preset-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pill = btn.getAttribute("data-ev-pill");
+        if ($("ev-type")) $("ev-type").value = pill;
+        applyEventFilters();
+      });
+    });
+    ["ev-card-fin", "ev-card-split", "ev-card-buyback", "ev-card-upcoming"].forEach((cid) => {
+      if ($(cid)) $(cid).addEventListener("click", () => {
+        const mode = $(cid).getAttribute("data-ev-cat");
+        if (mode === "UPCOMING") {
+          if ($("ev-type")) $("ev-type").value = "ALL";
+          if ($("ev-date-preset")) $("ev-date-preset").value = "UPCOMING";
+          applyEventDatePreset();
+        } else {
+          if ($("ev-type")) $("ev-type").value = mode;
+          applyEventFilters();
+        }
+      });
+    });
+    document.querySelectorAll("#events-table thead th[data-ev-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.getAttribute("data-ev-sort");
+        if (state.evSortKey === key) state.evSortDir = state.evSortDir === "desc" ? "asc" : "desc";
+        else {
+          state.evSortKey = key;
+          state.evSortDir = (key === "company" || key === "eventType" || key === "exchange") ? "asc" : "desc";
+        }
+        sortEvents();
+        state.evPage = 1;
+        renderEventsTable();
+      });
+    });
+    if ($("ev-page-size")) $("ev-page-size").addEventListener("change", (e) => {
+      state.evPageSize = Number(e.target.value) || 50;
+      state.evPage = 1;
+      renderEventsTable();
+    });
+    if ($("btn-ev-prev")) $("btn-ev-prev").addEventListener("click", () => { if (state.evPage > 1) { state.evPage--; renderEventsTable(); } });
+    if ($("btn-ev-next")) $("btn-ev-next").addEventListener("click", () => { state.evPage++; renderEventsTable(); });
+
     if (window.location.hash === "#signals") {
       switchView("signals");
     } else if (window.location.hash === "#fii") {
@@ -2865,6 +3216,8 @@
       switchView("pledge");
     } else if (window.location.hash === "#unpledge") {
       switchView("unpledge");
+    } else if (window.location.hash === "#events") {
+      switchView("events");
     } else if (window.location.hash === "#news") {
       switchView("news");
     } else if (window.location.hash === "#alerts") {

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>India NSE &amp; BSE Equity Fundamentals Dashboard</title>
-  <link rel="stylesheet" href="styles.css?v=13" />
+  <link rel="stylesheet" href="styles.css?v=15" />
 </head>
 <body>
   <div class="app-shell">
@@ -538,6 +538,95 @@
           </div>
         </div>
 
+        <!-- Corporate Events Filters -->
+        <div id="sidebar-events" class="hidden">
+          <div class="sidebar-head">
+            <div>
+              <h3>Corporate Events</h3>
+              <span class="muted">Results, splits, buybacks &amp; actions</span>
+            </div>
+            <button id="btn-reset-events" class="btn btn-ghost btn-sm">↺ Reset</button>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-stack">
+              <div class="field">
+                <label for="ev-search">Search Company / Symbol / Purpose</label>
+                <input id="ev-search" type="text" placeholder="TCS, Bosch, Split, Buyback, Q3..." />
+              </div>
+              <div class="field">
+                <label for="ev-type">Event Category</label>
+                <select id="ev-type">
+                  <option value="ALL">All Event Categories</option>
+                  <option value="Financial Release">Financial Release</option>
+                  <option value="Stock Split">Stock Split</option>
+                  <option value="Buyback">Buyback</option>
+                  <option value="Dividend">Dividend</option>
+                  <option value="Bonus / Rights">Bonus / Rights</option>
+                  <option value="Fund Raising / Issue">Fund Raising / Issue</option>
+                  <option value="Acquisition / M&amp;A">Acquisition / M&amp;A</option>
+                  <option value="Board Meeting / AGM">Board Meeting / AGM</option>
+                  <option value="Other Corporate Event">Other Corporate Event</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="ev-exchange">Exchange Feed</label>
+                <select id="ev-exchange">
+                  <option value="ALL">All Feeds (NSE &amp; BSE)</option>
+                  <option value="NSE">NSE India Filings</option>
+                  <option value="BSE">BSE India Filings</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="ev-mcap">Company Market Cap</label>
+                <select id="ev-mcap">
+                  <option value="ALL">All Filings (Matched + Unmatched)</option>
+                  <option value="MATCHED">Matched Listed Equity Only</option>
+                  <option value="LARGE">Large Cap (&gt; ₹20,000 Cr)</option>
+                  <option value="MID">Mid Cap (₹5,000 – ₹20,000 Cr)</option>
+                  <option value="SMALL">Small Cap (&lt; ₹5,000 Cr)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="ev-sector">Sector</label>
+                <select id="ev-sector">
+                  <option value="ALL">All Sectors</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="ev-date-preset">Event / Filing Date Range</label>
+                <select id="ev-date-preset">
+                  <option value="ALL">All Available Dates</option>
+                  <option value="TODAY">Today (IST)</option>
+                  <option value="UPCOMING">Upcoming Ex / Meeting Dates</option>
+                  <option value="3D">Last 3 Days</option>
+                  <option value="7D">Last 7 Days</option>
+                  <option value="CUSTOM">Custom Date Range</option>
+                </select>
+              </div>
+              <div class="num-grid">
+                <div class="num-field">
+                  <label for="ev-date-from">From Date</label>
+                  <input id="ev-date-from" type="date" />
+                </div>
+                <div class="num-field">
+                  <label for="ev-date-to">To Date</label>
+                  <input id="ev-date-to" type="date" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="sidebar-group" style="display:flex;flex-direction:column;gap:6px;">
+            <button id="btn-refresh-events" class="btn btn-secondary" style="width:100%;justify-content:center;">
+              ↻ Sync Live Events
+            </button>
+            <button id="btn-export-events" class="btn btn-secondary" style="width:100%;justify-content:center;">
+              ⬇ Export Events CSV
+            </button>
+          </div>
+        </div>
+
         <!-- Watchlist Alerts Filters & Creator -->
         <div id="sidebar-alerts" class="hidden">
           <div class="sidebar-head">
@@ -639,6 +728,9 @@
             </button>
             <button id="nav-tab-unpledge" class="main-tab" data-view="unpledge">
               🔓 Unpledge
+            </button>
+            <button id="nav-tab-events" class="main-tab" data-view="events">
+              📅 Events
             </button>
             <button id="nav-tab-news" class="main-tab" data-view="news">
               📰 News
@@ -1339,6 +1431,97 @@
         <div class="panel muted">Loading news summaries…</div>
       </section>
     </div>
+
+    <!-- Corporate Events Calendar & Announcements View -->
+    <div id="view-events" class="hidden">
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-title">Matching Events</div>
+          <div class="kpi-value" id="ev-kpi-total">—</div>
+          <div class="kpi-sub" id="ev-kpi-shown">Across NSE &amp; BSE filings</div>
+        </div>
+        <div class="kpi-card sig-card" id="ev-card-fin" data-ev-cat="Financial Release">
+          <div class="kpi-title">Financial Releases</div>
+          <div class="kpi-value pos" id="ev-kpi-fin">—</div>
+          <div class="kpi-sub">Results &amp; earnings board meets</div>
+        </div>
+        <div class="kpi-card sig-card" id="ev-card-split" data-ev-cat="Stock Split">
+          <div class="kpi-title">Splits / Bonus &amp; Rights</div>
+          <div class="kpi-value" id="ev-kpi-split">—</div>
+          <div class="kpi-sub">Sub-divisions, bonus &amp; rights</div>
+        </div>
+        <div class="kpi-card sig-card" id="ev-card-buyback" data-ev-cat="Buyback">
+          <div class="kpi-title">Buybacks &amp; Dividends</div>
+          <div class="kpi-value pos" id="ev-kpi-buyback">—</div>
+          <div class="kpi-sub">Buybacks &amp; dividend payouts</div>
+        </div>
+        <div class="kpi-card kpi-warn sig-card" id="ev-card-upcoming" data-ev-cat="UPCOMING">
+          <div class="kpi-title">Upcoming Ex / Meetings</div>
+          <div class="kpi-value warn" id="ev-kpi-upcoming">—</div>
+          <div class="kpi-sub">Scheduled from today onwards</div>
+        </div>
+      </section>
+
+      <section class="panel news-subtabs-bar">
+        <div class="presets-row" id="ev-quick-pills">
+          <button type="button" class="preset-chip active" data-ev-pill="ALL">All Events</button>
+          <button type="button" class="preset-chip" data-ev-pill="Financial Release">📊 Financial Release</button>
+          <button type="button" class="preset-chip" data-ev-pill="Stock Split">✂️ Stock Split</button>
+          <button type="button" class="preset-chip" data-ev-pill="Buyback">🔁 Buyback</button>
+          <button type="button" class="preset-chip" data-ev-pill="Dividend">💰 Dividend</button>
+          <button type="button" class="preset-chip" data-ev-pill="Bonus / Rights">🎁 Bonus / Rights</button>
+          <button type="button" class="preset-chip" data-ev-pill="Fund Raising / Issue">💵 Fund Raising</button>
+          <button type="button" class="preset-chip" data-ev-pill="Acquisition / M&amp;A">🤝 M&amp;A / Orders</button>
+          <button type="button" class="preset-chip" data-ev-pill="Board Meeting / AGM">🗓️ Board / AGM</button>
+        </div>
+        <div class="header-actions">
+          <span id="ev-updated-lbl" class="muted">Loading NSE &amp; BSE feeds…</span>
+          <button id="btn-refresh-events-main" class="btn btn-primary btn-sm">↻ Refresh Events</button>
+        </div>
+      </section>
+
+      <section class="panel table-panel">
+        <div class="table-toolbar">
+          <div>
+            <h3>All Companies Corporate Events &amp; Actions</h3>
+            <span id="ev-range-info" class="table-sub">Showing 0 events</span>
+          </div>
+          <div class="pagination-controls">
+            <label class="page-size-label">
+              Rows:
+              <select id="ev-page-size">
+                <option value="50" selected>50</option>
+                <option value="100">100</option>
+                <option value="250">250</option>
+              </select>
+            </label>
+            <button id="btn-ev-prev" class="btn btn-secondary btn-sm">‹ Prev</button>
+            <span id="ev-page-indicator" class="page-indicator">Page 1 / 1</span>
+            <button id="btn-ev-next" class="btn btn-secondary btn-sm">Next ›</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table id="events-table">
+            <thead>
+              <tr>
+                <th data-ev-sort="company" class="sticky-col">Company / Stock</th>
+                <th data-ev-sort="eventType">Event Category</th>
+                <th data-ev-sort="exchange">Exch / Feed</th>
+                <th data-ev-sort="eventDate">Ex / Event Date</th>
+                <th data-ev-sort="tsUnix" class="sorted-desc">Filed (IST)</th>
+                <th>Purpose / Filing Summary</th>
+                <th data-ev-sort="marketCapCr" class="num">MCap (Cr)</th>
+                <th data-ev-sort="price" class="num">Price (₹)</th>
+                <th>Filing</th>
+              </tr>
+            </thead>
+            <tbody id="events-table-body">
+              <tr><td colspan="9" class="muted" style="text-align:center;padding:24px;">Click Events tab to load live NSE &amp; BSE corporate events…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
       </main>
     </div>
   </div>
@@ -1409,6 +1592,6 @@
     </div>
   </aside>
 
-  <script src="app.js?v=14"></script>
+  <script src="app.js?v=16"></script>
 </body>
 </html>
