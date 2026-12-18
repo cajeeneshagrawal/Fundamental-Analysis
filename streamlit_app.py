@@ -30,10 +30,15 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-      .block-container { padding-top: 0.9rem; padding-bottom: 2rem; }
+      .block-container { padding-top: 2.3rem; padding-bottom: 2rem; }
       header[data-testid="stHeader"] { height: 2.2rem; background: transparent; }
       section[data-testid="stSidebar"] { background-color: #121a29; border-right: 1px solid #25344d; }
-      section[data-testid="stSidebar"] .block-container { padding-top: 0.9rem; }
+      section[data-testid="stSidebar"] .block-container { padding-top: 0.7rem; }
+      section[data-testid="stSidebar"] div[data-testid="stVerticalBlock"] { gap: 0.45rem; }
+      section[data-testid="stSidebar"] button[data-testid="stNumberInputStepDown"],
+      section[data-testid="stSidebar"] button[data-testid="stNumberInputStepUp"] { display: none; }
+      section[data-testid="stSidebar"] label { font-size: 11.5px !important; margin-bottom: 2px !important; }
+      section[data-testid="stSidebar"] input { font-size: 12.5px !important; }
       div[data-testid="stMetric"] {
         background-color: #121a29;
         border: 1px solid #25344d;
@@ -144,11 +149,11 @@ def filter_mcap(df: pd.DataFrame, tier: str) -> pd.DataFrame:
 PRESET_DEFAULTS = {
     "All Companies": {},
     "Quality Compounders": {"k_roe": 18.0, "k_roce": 20.0, "k_de": 0.5, "k_fcf": 0.0, "k_pledge": 0.0},
-    "High Growth": {"k_rev": 15.0, "k_pat": 20.0, "k_opm": 15.0},
-    "Deep Value + FCF": {"k_pe_max": 18.0, "k_pb": 2.5, "k_fcf": 0.0, "k_roe": 12.0},
+    "High Growth Leaders": {"k_rev": 15.0, "k_pat": 20.0, "k_opm": 15.0},
+    "Deep Value + FCF": {"k_pe_min": 1.0, "k_pe_max": 18.0, "k_pb": 2.5, "k_fcf": 0.0, "k_roe": 12.0},
     "Zero-Debt Cash Cows": {"k_de": 0.1, "k_fcf": 100.0, "k_roce": 15.0},
     "High Promoter Skin": {"k_prom": 60.0, "k_pledge": 0.0},
-    "Promoter Pledge Monitor": {},
+    "Promoter Pledge Monitor (>5%)": {},
 }
 
 NUMERIC_KEYS = ["k_eps", "k_opm", "k_rev", "k_pat", "k_roe", "k_roce", "k_pe_min", "k_pe_max", "k_pb", "k_de", "k_fcf", "k_prom", "k_pledge", "k_fii", "k_dii"]
@@ -200,11 +205,20 @@ def _init_widget_state() -> None:
         "s_ex": "All (NSE & BSE)",
         "s_sec": "All Sectors",
         "s_mcap": "MCap >= ₹500 Cr (Liquid)",
+        "a_thr_in": 0.0,
     }
     for k, v in defaults.items():
         st.session_state.setdefault(k, v)
     for k in NUMERIC_KEYS + ["k_price_min", "k_price_max", "s_price_min", "s_price_max", "s_fii", "s_dii"]:
         st.session_state.setdefault(k, None)
+    st.session_state.setdefault("nav_view_key", "screener")
+
+
+def _jump_to_alert_cb(sym: str, price_val: Any) -> None:
+    st.session_state["a_sym_pick"] = str(sym).strip()
+    if price_val is not None and pd.notna(price_val):
+        st.session_state["a_thr_in"] = float(price_val)
+    st.session_state["nav_view_key"] = "alerts"
 
 
 ALERT_RULES: Dict[str, Dict[str, str]] = {
@@ -328,15 +342,23 @@ def main() -> None:
     trig_cnt = sum(1 for a, ev in alert_evals if a.get("enabled", True) is not False and ev["triggered"])
 
     # Slim single-row top navigation & actions bar (zero bulky upper headers/filters)
-    nav_views = [
-        "📊 Screener",
-        f"🎯 Signals ({buy_cnt:,} Buy · {sell_cnt:,} Sell)",
-        "🔍 Deep Dive",
-        f"🔔 Alerts ({trig_cnt} Hit)" if trig_cnt else f"🔔 Alerts ({len(alerts)})",
-    ]
+    nav_keys = ["screener", "signals", "deepdive", "alerts"]
+    nav_labels = {
+        "screener": "📊 Screener",
+        "signals": f"🎯 Signals ({buy_cnt:,} Buy · {sell_cnt:,} Sell)",
+        "deepdive": "🔍 Deep Dive",
+        "alerts": f"🔔 Alerts ({trig_cnt} Hit)" if trig_cnt else f"🔔 Alerts ({len(alerts)})",
+    }
     top_l, top_lp, top_r1, top_r2 = st.columns([5.3, 1.3, 1.2, 1.2])
     with top_l:
-        view = st.radio("Navigation", nav_views, horizontal=True, label_visibility="collapsed")
+        view = st.radio(
+            "Navigation",
+            nav_keys,
+            key="nav_view_key",
+            horizontal=True,
+            format_func=lambda k: nav_labels[k],
+            label_visibility="collapsed",
+        )
     with top_lp:
         if st.button("⚡ Live Prices", use_container_width=True, help="Fast-sync intraday NSE & BSE prices (~1.5s) while keeping fundamentals"):
             with st.spinner("Syncing live NSE & BSE prices..."):
@@ -371,10 +393,23 @@ def main() -> None:
         st.caption(f"Live · **{len(df_raw):,}** Companies")
         st.divider()
 
-        if view == nav_views[0]:
+        if view == "screener":
+            active_cnt = 0
+            if str(st.session_state.get("k_search") or "").strip():
+                active_cnt += 1
+            if st.session_state.get("k_ex") != "All (NSE & BSE)":
+                active_cnt += 1
+            if st.session_state.get("k_sec") != "All Sectors":
+                active_cnt += 1
+            if st.session_state.get("k_mcap") != "All Caps":
+                active_cnt += 1
+            for k in NUMERIC_KEYS + ["k_price_min", "k_price_max"]:
+                if st.session_state.get(k) is not None:
+                    active_cnt += 1
             sh1, sh2 = st.columns([2, 1])
             sh1.markdown("**Screener Filters**")
             sh2.button("↺ Reset", key="btn_reset_scr", on_click=_reset_screener_cb, use_container_width=True)
+            st.caption(f"{active_cnt} active filter{'s' if active_cnt != 1 else ''}" if active_cnt else "All companies")
 
             search_q = st.text_input("Search Symbol / Name / ISIN", key="k_search", placeholder="RELIANCE, 500325, Steel...")
             preset = st.selectbox(
@@ -420,7 +455,7 @@ def main() -> None:
             fii_min = c5.number_input("Min FII %", step=1.0, key="k_fii", placeholder="10")
             dii_min = c6.number_input("Min DII %", step=1.0, key="k_dii", placeholder="5")
 
-        elif view == nav_views[1]:
+        elif view == "signals":
             sh1, sh2 = st.columns([2, 1])
             sh1.markdown("**Signal Filters**")
             sh2.button("↺ Reset", key="btn_reset_sig", on_click=_reset_signals_cb, use_container_width=True)
@@ -461,7 +496,7 @@ def main() -> None:
             sig_fii_min = sf1.number_input("Min FII %", step=1.0, key="s_fii", placeholder="5")
             sig_dii_min = sf2.number_input("Min DII %", step=1.0, key="s_dii", placeholder="5")
 
-        elif view == nav_views[2]:
+        elif view == "deepdive":
             st.markdown("**Company Selection**")
             det_ex = st.selectbox("Filter Exchange", ["All (NSE & BSE)", "All NSE Listed", "All BSE Listed", "NSE & BSE", "NSE", "BSE"], key="d_ex")
             det_sec = st.selectbox("Filter Sector", sectors, key="d_sec")
@@ -484,7 +519,7 @@ def main() -> None:
                 format_func=lambda k: ALERT_RULES[k]["label"],
             )
             needs_thr = ALERT_RULES[a_rule]["cmp"] not in ("buy", "sell")
-            a_thr = st.number_input("Target Value", value=0.0, step=10.0, key="a_thr_in", disabled=not needs_thr) if needs_thr else None
+            a_thr = st.number_input("Target Value", step=10.0, key="a_thr_in", disabled=not needs_thr) if needs_thr else None
             a_note = st.text_input("Note (Optional)", key="a_note_in", placeholder="Buy dip / Exit trigger...")
             if st.button("+ Add Alert Rule", type="primary", use_container_width=True):
                 new_item = {
@@ -537,7 +572,7 @@ def main() -> None:
     # =========================================================================
     # VIEW 1: MARKET SCREENER & ANALYTICS
     # =========================================================================
-    if view == nav_views[0]:
+    if view == "screener":
         df_f = filter_exchange(df_raw, ex_choice)
         df_f = filter_mcap(df_f, mcap_choice)
         if sec_choice != "All Sectors":
@@ -546,6 +581,8 @@ def main() -> None:
             q = search_q.strip().lower()
             mask = (
                 df_f["primarySymbol"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_f["nseSymbol"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_f["bseSymbol"].fillna("").str.lower().str.contains(q, regex=False)
                 | df_f["name"].fillna("").str.lower().str.contains(q, regex=False)
                 | df_f["isin"].fillna("").str.lower().str.contains(q, regex=False)
                 | df_f["bseCode"].fillna("").astype(str).str.lower().str.contains(q, regex=False)
@@ -553,7 +590,7 @@ def main() -> None:
             )
             df_f = df_f[mask]
 
-        if preset == "Promoter Pledge Monitor":
+        if preset == "Promoter Pledge Monitor (>5%)":
             df_f = df_f[df_f["promoterPledgedOfHoldingPct"] >= 5].sort_values("promoterPledgedOfHoldingPct", ascending=False)
         if price_min is not None:
             df_f = df_f[df_f["price"] >= price_min]
@@ -715,7 +752,7 @@ def main() -> None:
     # =========================================================================
     # VIEW 2: BUY / SELL SIGNALS (FUNDAMENTALS)
     # =========================================================================
-    elif view == nav_views[1]:
+    elif view == "signals":
         st.caption(
             "Rules-based 5-pillar fundamental scoring engine (0–100) across Capital Efficiency, Growth, Margins & Cash Flow, Balance Sheet & Promoter Pledge Risk, and Valuation. For research only — not investment advice."
         )
@@ -739,6 +776,10 @@ def main() -> None:
             q = sig_search.strip().lower()
             univ = univ[
                 univ["primarySymbol"].fillna("").str.lower().str.contains(q, regex=False)
+                | univ["nseSymbol"].fillna("").str.lower().str.contains(q, regex=False)
+                | univ["bseSymbol"].fillna("").str.lower().str.contains(q, regex=False)
+                | univ["bseCode"].fillna("").astype(str).str.lower().str.contains(q, regex=False)
+                | univ["industry"].fillna("").str.lower().str.contains(q, regex=False)
                 | univ["name"].fillna("").str.lower().str.contains(q, regex=False)
                 | univ["isin"].fillna("").str.lower().str.contains(q, regex=False)
             ]
@@ -846,9 +887,16 @@ def main() -> None:
     # =========================================================================
     # VIEW 3: COMPANY DEEP DIVE
     # =========================================================================
-    elif view == nav_views[2]:
+    elif view == "deepdive":
         co = det_df.iloc[sel_idx]
-        st.subheader(f"{_txt(co['name'])} ({_txt(co['primarySymbol'])})")
+        dd_h1, dd_h2 = st.columns([5, 1.5])
+        dd_h1.subheader(f"{_txt(co['name'])} ({_txt(co['primarySymbol'])})")
+        dd_h2.button(
+            "🔔 + Set Alert",
+            use_container_width=True,
+            on_click=_jump_to_alert_cb,
+            args=(co["primarySymbol"], co["price"]),
+        )
         st.caption(f"ISIN: {_txt(co['isin'])} · NSE: {_txt(co['nseSymbol'])} · BSE Code: {_txt(co['bseCode'])} · {_txt(co['sector'])} / {_txt(co['industry'])}")
 
         if pd.notna(co.get("signalScore")):
@@ -1013,10 +1061,19 @@ def main() -> None:
                 },
             )
             rm_opts = [f"{a.get('symbol')} — {ev['target_text']} ({a.get('id')})" for a, ev in filtered_evals]
-            c_del1, c_del2 = st.columns([4, 1.5])
+            c_del1, c_del2, c_del3 = st.columns([3.5, 1.3, 1.2])
             sel_rm = c_del1.selectbox("Manage Alert Rule", rm_opts, label_visibility="collapsed")
             sel_id = sel_rm.rsplit("(", 1)[-1].rstrip(")")
-            if c_del2.button("✕ Delete Selected", use_container_width=True):
+            if c_del2.button("⏯ Pause / Resume", use_container_width=True):
+                updated_list = []
+                for a in alerts:
+                    if a.get("id") == sel_id:
+                        a = dict(a)
+                        a["enabled"] = (a.get("enabled", True) is False)
+                    updated_list.append(a)
+                _save_alerts_state(updated_list)
+                st.rerun()
+            if c_del3.button("✕ Delete Selected", use_container_width=True):
                 _save_alerts_state([a for a in alerts if a.get("id") != sel_id])
                 st.rerun()
 
