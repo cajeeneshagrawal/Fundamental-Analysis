@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import uuid
+from datetime import datetime
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
 import plotly.express as px
@@ -16,6 +18,7 @@ from scoring import STYLE_WEIGHTS, score_dataframe
 DATA_DIR = Path(__file__).resolve().parent / "data"
 CSV_PATH = DATA_DIR / "companies_master.csv"
 META_PATH = DATA_DIR / "metadata.json"
+ALERTS_PATH = DATA_DIR / "alerts.json"
 
 st.set_page_config(
     page_title="India NSE & BSE Equity Fundamentals Dashboard",
@@ -148,7 +151,7 @@ PRESET_DEFAULTS = {
     "Promoter Pledge Monitor": {},
 }
 
-NUMERIC_KEYS = ["k_eps", "k_opm", "k_rev", "k_pat", "k_roe", "k_roce", "k_pe_min", "k_pe_max", "k_pb", "k_de", "k_fcf", "k_prom", "k_pledge"]
+NUMERIC_KEYS = ["k_eps", "k_opm", "k_rev", "k_pat", "k_roe", "k_roce", "k_pe_min", "k_pe_max", "k_pb", "k_de", "k_fcf", "k_prom", "k_pledge", "k_fii", "k_dii"]
 
 
 def _apply_preset_cb() -> None:
@@ -180,6 +183,8 @@ def _reset_signals_cb() -> None:
     st.session_state["s_mcap"] = "MCap >= ₹500 Cr (Liquid)"
     st.session_state["s_price_min"] = None
     st.session_state["s_price_max"] = None
+    st.session_state["s_fii"] = None
+    st.session_state["s_dii"] = None
 
 
 def _init_widget_state() -> None:
@@ -198,8 +203,94 @@ def _init_widget_state() -> None:
     }
     for k, v in defaults.items():
         st.session_state.setdefault(k, v)
-    for k in NUMERIC_KEYS + ["k_price_min", "k_price_max", "s_price_min", "s_price_max"]:
+    for k in NUMERIC_KEYS + ["k_price_min", "k_price_max", "s_price_min", "s_price_max", "s_fii", "s_dii"]:
         st.session_state.setdefault(k, None)
+
+
+ALERT_RULES: Dict[str, Dict[str, str]] = {
+    "price_lte":   {"label": "Live Price ≤ ₹ (Buy Dip)",    "short": "Live Price ≤",         "field": "price",                       "cmp": "lte",  "kind": "price",       "unit": "₹"},
+    "price_gte":   {"label": "Live Price ≥ ₹ (Breakout)",   "short": "Live Price ≥",         "field": "price",                       "cmp": "gte",  "kind": "price",       "unit": "₹"},
+    "change_gte":  {"label": "1D Change ≥ % (Surge)",       "short": "1D Change ≥",          "field": "changePct",                   "cmp": "gte",  "kind": "price",       "unit": "%"},
+    "change_lte":  {"label": "1D Change ≤ % (Drop)",        "short": "1D Change ≤",          "field": "changePct",                   "cmp": "lte",  "kind": "price",       "unit": "%"},
+    "pe_lte":      {"label": "P/E Ratio ≤ (Valuation)",     "short": "P/E Ratio ≤",          "field": "peRatio",                     "cmp": "lte",  "kind": "fundamental", "unit": "x"},
+    "roce_gte":    {"label": "ROCE ≥ % (Quality)",          "short": "ROCE ≥",               "field": "roce",                        "cmp": "gte",  "kind": "fundamental", "unit": "%"},
+    "roe_gte":     {"label": "ROE ≥ %",                     "short": "ROE ≥",                "field": "roe",                         "cmp": "gte",  "kind": "fundamental", "unit": "%"},
+    "fii_gte":     {"label": "FII Holding ≥ % (Inst.)",     "short": "FII Holding ≥",        "field": "fiiHoldingPct",               "cmp": "gte",  "kind": "fundamental", "unit": "%"},
+    "pledge_gte":  {"label": "Promoter Pledge ≥ % (Risk)",  "short": "Promoter Pledge ≥",    "field": "promoterPledgedOfHoldingPct", "cmp": "gte",  "kind": "fundamental", "unit": "%"},
+    "signal_buy":  {"label": "Signal = Buy / Strong Buy",   "short": "Signal = Buy / Strong Buy",     "field": "signalLabel",         "cmp": "buy",  "kind": "fundamental", "unit": ""},
+    "signal_sell": {"label": "Signal = Reduce / Strong Sell","short": "Signal = Reduce / Strong Sell","field": "signalLabel",         "cmp": "sell", "kind": "fundamental", "unit": ""},
+}
+
+
+def _load_alerts_state() -> List[Dict[str, Any]]:
+    if "alerts_list" not in st.session_state:
+        loaded: List[Dict[str, Any]] = []
+        if ALERTS_PATH.exists():
+            try:
+                raw = json.loads(ALERTS_PATH.read_text(encoding="utf-8"))
+                if isinstance(raw, list):
+                    loaded = raw
+            except Exception:
+                loaded = []
+        st.session_state["alerts_list"] = loaded
+    return st.session_state["alerts_list"]
+
+
+def _save_alerts_state(alerts: List[Dict[str, Any]]) -> None:
+    st.session_state["alerts_list"] = alerts
+    try:
+        ALERTS_PATH.write_text(json.dumps(alerts, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _fmt_alert_val(val: Any, unit: str) -> str:
+    if val is None or pd.isna(val):
+        return "—"
+    v = float(val)
+    if unit == "₹":
+        return f"₹{v:,.2f}"
+    if unit == "%":
+        return f"{v:.2f}%"
+    return f"{v:.2f}"
+
+
+def _evaluate_alert(alert: Dict[str, Any], row_by_sym: Dict[str, pd.Series]) -> Dict[str, Any]:
+    rule_key = str(alert.get("rule") or "price_lte")
+    meta = ALERT_RULES.get(rule_key, ALERT_RULES["price_lte"])
+    sym = str(alert.get("symbol") or "").strip().upper()
+    row = row_by_sym.get(sym)
+    thr = alert.get("threshold")
+    enabled = alert.get("enabled", True) is not False
+
+    if row is None:
+        tgt = meta["short"] if meta["cmp"] in ("buy", "sell") else f"{meta['short']} {_fmt_alert_val(thr, meta['unit'])}"
+        return {"meta": meta, "row": None, "triggered": False, "cur_text": "Missing", "dist_text": "—", "target_text": tgt}
+
+    if meta["cmp"] in ("buy", "sell"):
+        lbl = row.get("signalLabel")
+        sc = row.get("signalScore")
+        cur_text = f"{lbl} ({int(sc)}/100)" if pd.notna(lbl) and pd.notna(sc) else "Unrated"
+        triggered = False
+        if enabled and pd.notna(lbl):
+            triggered = (lbl in ("STRONG BUY", "BUY")) if meta["cmp"] == "buy" else (lbl in ("STRONG SELL", "REDUCE"))
+        return {"meta": meta, "row": row, "triggered": triggered, "cur_text": cur_text, "dist_text": "MATCHED" if triggered else "Waiting", "target_text": meta["short"]}
+
+    cur_val = row.get(meta["field"])
+    cur_text = _fmt_alert_val(cur_val, meta["unit"])
+    tgt_text = f"{meta['short']} {_fmt_alert_val(thr, meta['unit'])}"
+    triggered = False
+    dist_text = "—"
+    if enabled and cur_val is not None and pd.notna(cur_val) and thr is not None:
+        cv = float(cur_val)
+        tv = float(thr)
+        triggered = (cv <= tv) if meta["cmp"] == "lte" else (cv >= tv)
+        if triggered:
+            dist_text = "TRIGGERED"
+        elif tv != 0:
+            gap = ((cv - tv) / abs(tv)) * 100.0
+            dist_text = f"{gap:+.1f}%"
+    return {"meta": meta, "row": row, "triggered": triggered, "cur_text": cur_text, "dist_text": dist_text, "target_text": tgt_text}
 
 
 def main() -> None:
@@ -221,11 +312,23 @@ def main() -> None:
     buy_cnt = int(rated_default["signalLabel"].isin(["STRONG BUY", "BUY"]).sum())
     sell_cnt = int(rated_default["signalLabel"].isin(["STRONG SELL", "REDUCE"]).sum())
 
+    row_by_sym: Dict[str, pd.Series] = {}
+    for _, r in df_scored_default.iterrows():
+        for col in ("primarySymbol", "nseSymbol", "bseSymbol", "bseCode"):
+            val = r.get(col)
+            if pd.notna(val) and str(val).strip():
+                row_by_sym.setdefault(str(val).strip().upper(), r)
+
+    alerts = _load_alerts_state()
+    alert_evals = [(a, _evaluate_alert(a, row_by_sym)) for a in alerts]
+    trig_cnt = sum(1 for a, ev in alert_evals if a.get("enabled", True) is not False and ev["triggered"])
+
     # Slim single-row top navigation & actions bar (zero bulky upper headers/filters)
     nav_views = [
-        "📊 Market Screener",
-        f"🎯 Buy / Sell Signals ({buy_cnt:,} Buy · {sell_cnt:,} Sell)",
-        "🔍 Company Deep Dive",
+        "📊 Screener",
+        f"🎯 Signals ({buy_cnt:,} Buy · {sell_cnt:,} Sell)",
+        "🔍 Deep Dive",
+        f"🔔 Alerts ({trig_cnt} Hit)" if trig_cnt else f"🔔 Alerts ({len(alerts)})",
     ]
     top_l, top_lp, top_r1, top_r2 = st.columns([5.3, 1.3, 1.2, 1.2])
     with top_l:
@@ -301,10 +404,12 @@ def main() -> None:
             de_max = c4.number_input("Max Debt/Eq", step=0.1, key="k_de", placeholder="0.5")
             fcf_min = st.number_input("Min FCF (₹ Cr)", step=10.0, key="k_fcf", placeholder="0")
 
-            st.markdown("**Promoter Ownership**")
+            st.markdown("**Promoter & Institutional**")
             c5, c6 = st.columns(2)
             prom_min = c5.number_input("Min Prom %", step=1.0, key="k_prom", placeholder="50")
             pledge_max = c6.number_input("Max Pledge %", step=1.0, key="k_pledge", placeholder="0")
+            fii_min = c5.number_input("Min FII %", step=1.0, key="k_fii", placeholder="10")
+            dii_min = c6.number_input("Min DII %", step=1.0, key="k_dii", placeholder="5")
 
         elif view == nav_views[1]:
             sh1, sh2 = st.columns([2, 1])
@@ -342,8 +447,12 @@ def main() -> None:
             sp1, sp2 = st.columns(2)
             sig_price_min = sp1.number_input("Min ₹", step=10.0, key="s_price_min", placeholder="50")
             sig_price_max = sp2.number_input("Max ₹", step=10.0, key="s_price_max", placeholder="2000")
+            st.markdown("**Institutional Holding (%)**")
+            sf1, sf2 = st.columns(2)
+            sig_fii_min = sf1.number_input("Min FII %", step=1.0, key="s_fii", placeholder="5")
+            sig_dii_min = sf2.number_input("Min DII %", step=1.0, key="s_dii", placeholder="5")
 
-        else:
+        elif view == nav_views[2]:
             st.markdown("**Company Selection**")
             det_ex = st.selectbox("Filter Exchange", ["All (NSE & BSE)", "All NSE Listed", "All BSE Listed", "NSE & BSE", "NSE", "BSE"], key="d_ex")
             det_sec = st.selectbox("Filter Sector", sectors, key="d_sec")
@@ -354,6 +463,49 @@ def main() -> None:
                 det_df = df_scored_default
             options = det_df.apply(lambda r: f"{_txt(r['primarySymbol'])} — {_txt(r['name'])} ({_txt(r['exchange'])})", axis=1).tolist()
             sel_idx = st.selectbox("Choose Company", range(len(options)), format_func=lambda i: options[i])
+
+        else:
+            st.markdown("**Create Alert Rule**")
+            sym_opts = df_raw["primarySymbol"].dropna().astype(str).tolist()
+            a_sym = st.selectbox("Stock Symbol", sym_opts, key="a_sym_pick")
+            a_rule = st.selectbox(
+                "Condition",
+                list(ALERT_RULES.keys()),
+                key="a_rule_pick",
+                format_func=lambda k: ALERT_RULES[k]["label"],
+            )
+            needs_thr = ALERT_RULES[a_rule]["cmp"] not in ("buy", "sell")
+            a_thr = st.number_input("Target Value", value=0.0, step=10.0, key="a_thr_in", disabled=not needs_thr) if needs_thr else None
+            a_note = st.text_input("Note (Optional)", key="a_note_in", placeholder="Buy dip / Exit trigger...")
+            if st.button("+ Add Alert Rule", type="primary", use_container_width=True):
+                new_item = {
+                    "id": f"al_{uuid.uuid4().hex[:8]}",
+                    "symbol": str(a_sym).strip().upper(),
+                    "rule": a_rule,
+                    "threshold": float(a_thr) if a_thr is not None else None,
+                    "note": a_note.strip(),
+                    "enabled": True,
+                    "createdAt": datetime.now().isoformat(timespec="seconds"),
+                }
+                _save_alerts_state([new_item] + list(alerts))
+                st.rerun()
+
+            st.divider()
+            a_filter = st.selectbox("Show Rules", ["All Rules", "Triggered Only", "Watching Only"], key="a_filter_sel")
+            if st.button("★ Add 3 Quick Examples", use_container_width=True):
+                samples = [
+                    {"id": f"al_{uuid.uuid4().hex[:8]}", "symbol": "ITC", "rule": "roce_gte", "threshold": 25.0, "note": "High-ROCE compounder monitor", "enabled": True, "createdAt": datetime.now().isoformat(timespec="seconds")},
+                    {"id": f"al_{uuid.uuid4().hex[:8]}", "symbol": "RELIANCE", "rule": "price_lte", "threshold": 1300.0, "note": "Target accumulation level", "enabled": True, "createdAt": datetime.now().isoformat(timespec="seconds")},
+                    {"id": f"al_{uuid.uuid4().hex[:8]}", "symbol": "BEL", "rule": "fii_gte", "threshold": 15.0, "note": "Institutional holding threshold", "enabled": True, "createdAt": datetime.now().isoformat(timespec="seconds")},
+                ]
+                existing = {(x.get("symbol"), x.get("rule")) for x in alerts}
+                merged = list(alerts) + [s for s in samples if (s["symbol"], s["rule"]) not in existing]
+                _save_alerts_state(merged)
+                st.rerun()
+            if trig_cnt and st.button("✓ Clear Triggered Alerts", use_container_width=True):
+                kept = [a for a, ev in alert_evals if not (a.get("enabled", True) is not False and ev["triggered"])]
+                _save_alerts_state(kept)
+                st.rerun()
 
         # Compact Exchange Coverage Footer in Sidebar
         st.divider()
@@ -424,6 +576,10 @@ def main() -> None:
             df_f = df_f[df_f["promoterHoldingPct"] >= prom_min]
         if pledge_max is not None:
             df_f = df_f[df_f["promoterPledgedOfHoldingPct"] <= pledge_max]
+        if fii_min is not None:
+            df_f = df_f[df_f["fiiHoldingPct"] >= fii_min]
+        if dii_min is not None:
+            df_f = df_f[df_f["diiHoldingPct"] >= dii_min]
 
         k1, k2, k3, k4, k5 = st.columns(5)
         k1.metric("Screened Companies", f"{len(df_f):,}")
@@ -514,7 +670,7 @@ def main() -> None:
             "primarySymbol", "name", "exchange", "bseCode", "sector", "price", "changePct",
             "marketCapCr", "eps", "revenueGrowth1Y", "netProfitGrowth1Y", "roe", "roce",
             "debtToEquity", "opmEbitdaPct", "peRatio", "pbRatio", "freeCashFlowCr",
-            "promoterHoldingPct", "promoterPledgedOfHoldingPct",
+            "promoterHoldingPct", "promoterPledgedOfHoldingPct", "fiiHoldingPct", "diiHoldingPct",
         ]
         st.dataframe(
             df_f[show_cols],
@@ -542,6 +698,8 @@ def main() -> None:
                 "freeCashFlowCr": st.column_config.NumberColumn("FCF (Cr)", format="₹%.0f"),
                 "promoterHoldingPct": st.column_config.NumberColumn("Promoter %", format="%.2f%%"),
                 "promoterPledgedOfHoldingPct": st.column_config.NumberColumn("Pledged %", format="%.2f%%"),
+                "fiiHoldingPct": st.column_config.NumberColumn("FII %", format="%.2f%%"),
+                "diiHoldingPct": st.column_config.NumberColumn("DII %", format="%.2f%%"),
             },
         )
 
@@ -562,6 +720,10 @@ def main() -> None:
             univ = univ[univ["price"] >= sig_price_min]
         if sig_price_max is not None:
             univ = univ[univ["price"] <= sig_price_max]
+        if sig_fii_min is not None:
+            univ = univ[univ["fiiHoldingPct"] >= sig_fii_min]
+        if sig_dii_min is not None:
+            univ = univ[univ["diiHoldingPct"] >= sig_dii_min]
         if sig_sec != "All Sectors":
             univ = univ[univ["sector"] == sig_sec]
         if sig_search.strip():
@@ -641,7 +803,7 @@ def main() -> None:
             "primarySymbol", "name", "signalLabel", "signalScore", "exchange",
             "marketCapCr", "price", "peRatio", "pbRatio", "roce", "roe",
             "revenueGrowth1Y", "netProfitGrowth1Y", "opmEbitdaPct", "debtToEquity",
-            "freeCashFlowCr", "promoterPledgedOfHoldingPct", "drivers",
+            "freeCashFlowCr", "promoterPledgedOfHoldingPct", "fiiHoldingPct", "diiHoldingPct", "drivers",
         ]
         st.dataframe(
             sig_df_show[sig_cols],
@@ -666,6 +828,8 @@ def main() -> None:
                 "debtToEquity": st.column_config.NumberColumn("D/E", format="%.2f"),
                 "freeCashFlowCr": st.column_config.NumberColumn("FCF (Cr)", format="₹%.0f"),
                 "promoterPledgedOfHoldingPct": st.column_config.NumberColumn("Pledged %", format="%.2f%%"),
+                "fiiHoldingPct": st.column_config.NumberColumn("FII %", format="%.2f%%"),
+                "diiHoldingPct": st.column_config.NumberColumn("DII %", format="%.2f%%"),
                 "drivers": "Key Drivers & Risk Flags",
             },
         )
@@ -673,7 +837,7 @@ def main() -> None:
     # =========================================================================
     # VIEW 3: COMPANY DEEP DIVE
     # =========================================================================
-    else:
+    elif view == nav_views[2]:
         co = det_df.iloc[sel_idx]
         st.subheader(f"{_txt(co['name'])} ({_txt(co['primarySymbol'])})")
         st.caption(f"ISIN: {_txt(co['isin'])} · NSE: {_txt(co['nseSymbol'])} · BSE Code: {_txt(co['bseCode'])} · {_txt(co['sector'])} / {_txt(co['industry'])}")
@@ -760,6 +924,92 @@ def main() -> None:
         if detail.get("description"):
             st.markdown("**Business Summary**")
             st.write(detail["description"])
+
+    # =========================================================================
+    # VIEW 4: PRICE & FUNDAMENTAL WATCHLIST ALERTS
+    # =========================================================================
+    else:
+        st.caption(
+            "Monitor target buy/exit prices, 1D moves, ROCE/ROE quality floors, P/E valuation limits, FII accumulation, promoter pledge spikes, and 5-pillar signal flips across NSE & BSE stocks."
+        )
+        price_cnt = sum(1 for _, ev in alert_evals if ev["meta"]["kind"] == "price")
+        fund_cnt = len(alert_evals) - price_cnt
+        watching_cnt = sum(1 for a, ev in alert_evals if a.get("enabled", True) is not False and not ev["triggered"])
+
+        ak1, ak2, ak3, ak4 = st.columns(4)
+        ak1.metric("Total Watchlist Rules", f"{len(alerts):,}")
+        ak2.metric("Triggered Now", f"{trig_cnt:,}")
+        ak3.metric("Watching / Pending", f"{watching_cnt:,}")
+        ak4.metric("Price vs Fundamental", f"{price_cnt} / {fund_cnt}")
+
+        hits = [(a, ev) for a, ev in alert_evals if a.get("enabled", True) is not False and ev["triggered"]]
+        st.subheader("🔔 Currently Triggered Alerts")
+        if not hits:
+            st.info("No alert rules currently triggered. Use the left sidebar to add rules or click '★ Add 3 Quick Examples'.")
+        else:
+            for a, ev in hits:
+                r = ev["row"]
+                name_txt = _txt(r["name"]) if r is not None else ""
+                extra = f"Price {_fnum(r['price'], prefix='₹')} · ROCE {_fnum(r['roce'], '%', dec=1)} · FII {_fnum(r['fiiHoldingPct'], '%', dec=1)}" if r is not None else ""
+                st.markdown(
+                    f"""<div class="sig-card-box" style="border-left:3px solid #f59e0b;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <strong>{_txt(a.get('symbol'))} — {name_txt}</strong>
+                      <span class="pill-sell" style="background:rgba(245,158,11,0.2);color:#fbbf24;">TRIGGERED</span>
+                    </div>
+                    <div style="font-size:13px;margin-top:4px;"><strong>{ev['target_text']}</strong> · Live: <strong>{ev['cur_text']}</strong></div>
+                    <div style="font-size:12px;color:#94a3b8;margin-top:2px;">{extra}{' · ' + _txt(a.get('note')) if a.get('note') else ''}</div>
+                    </div>""",
+                    unsafe_allow_html=True,
+                )
+
+        filtered_evals = [
+            (a, ev) for a, ev in alert_evals
+            if (
+                a_filter == "All Rules"
+                or (a_filter == "Triggered Only" and a.get("enabled", True) is not False and ev["triggered"])
+                or (a_filter == "Watching Only" and a.get("enabled", True) is not False and not ev["triggered"])
+            )
+        ]
+
+        st.subheader(f"Watchlist Alert Rules ({len(filtered_evals)})")
+        if filtered_evals:
+            table_rows = []
+            for a, ev in filtered_evals:
+                r = ev["row"]
+                status = "PAUSED" if a.get("enabled", True) is False else ("TRIGGERED" if ev["triggered"] else "WATCHING")
+                table_rows.append({
+                    "Symbol": a.get("symbol"),
+                    "Company": _txt(r["name"]) if r is not None else "Missing",
+                    "Rule & Target": ev["target_text"],
+                    "Current Value": ev["cur_text"],
+                    "Distance": ev["dist_text"],
+                    "Live Price (₹)": float(r["price"]) if r is not None and pd.notna(r["price"]) else None,
+                    "1D %": float(r["changePct"]) if r is not None and pd.notna(r["changePct"]) else None,
+                    "FII %": float(r["fiiHoldingPct"]) if r is not None and pd.notna(r["fiiHoldingPct"]) else None,
+                    "ROCE %": float(r["roce"]) if r is not None and pd.notna(r["roce"]) else None,
+                    "Signal": _txt(r["signalLabel"]) if r is not None else "—",
+                    "Status": status,
+                    "Note": a.get("note") or "—",
+                })
+            st.dataframe(
+                pd.DataFrame(table_rows),
+                use_container_width=True,
+                hide_index=True,
+                column_config={
+                    "Live Price (₹)": st.column_config.NumberColumn("Live Price (₹)", format="₹%.2f"),
+                    "1D %": st.column_config.NumberColumn("1D %", format="%.2f%%"),
+                    "FII %": st.column_config.NumberColumn("FII %", format="%.2f%%"),
+                    "ROCE %": st.column_config.NumberColumn("ROCE %", format="%.2f%%"),
+                },
+            )
+            rm_opts = [f"{a.get('symbol')} — {ev['target_text']} ({a.get('id')})" for a, ev in filtered_evals]
+            c_del1, c_del2 = st.columns([4, 1.5])
+            sel_rm = c_del1.selectbox("Manage Alert Rule", rm_opts, label_visibility="collapsed")
+            sel_id = sel_rm.rsplit("(", 1)[-1].rstrip(")")
+            if c_del2.button("✕ Delete Selected", use_container_width=True):
+                _save_alerts_state([a for a in alerts if a.get("id") != sel_id])
+                st.rerun()
 
 
 if __name__ == "__main__":
