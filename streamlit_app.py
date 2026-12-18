@@ -1226,6 +1226,307 @@ def _jump_to_practice_cb(target_view: str, preset_name: Optional[str] = None) ->
     st.session_state["nav_view_key"] = target_view
 
 
+def _reset_predict_cb() -> None:
+    st.session_state["pred_search"] = ""
+    st.session_state["pred_act"] = "All Ranked Predictions"
+    st.session_state["pred_ex"] = "All (NSE & BSE)"
+    st.session_state["pred_sec"] = "All Sectors"
+    st.session_state["pred_mcap"] = "MCap >= ₹500 Cr (Liquid)"
+    st.session_state["pred_peer_b"] = "Auto: #1 Sector Top Peer"
+    for k in ("pred_min_beats", "pred_max_pledge", "pred_min_inst", "pred_min_roce", "pred_p_min", "pred_p_max"):
+        st.session_state[k] = None
+
+
+PRED_METRIC_KEYS = [
+    "roce", "roe", "revenueGrowth1Y", "netProfitGrowth1Y", "opmEbitdaPct",
+    "freeCashFlowCr", "peRatio", "pbRatio", "debtToEquity",
+    "promoterHoldingPct", "promoterPledgedOfHoldingPct", "unpledgedPromoterPct",
+    "fiiHoldingPct", "diiHoldingPct", "instChange3MPct", "eps", "signalScore",
+]
+
+
+@st.cache_data(show_spinner=False)
+def build_comparative_predictions(_df_scored: pd.DataFrame, _sig_key: str) -> tuple[pd.DataFrame, Dict[str, Dict[str, Optional[float]]], Dict[str, Dict[str, Any]]]:
+    df_s = _df_scored.copy()
+    sec_medians: Dict[str, Dict[str, Optional[float]]] = {}
+    mkt_medians: Dict[str, Optional[float]] = {}
+    for k in PRED_METRIC_KEYS:
+        col = pd.to_numeric(df_s[k], errors="coerce") if k in df_s.columns else pd.Series(dtype=float)
+        if k in ("peRatio", "pbRatio"):
+            col = col[col > 0]
+        col = col.dropna()
+        mkt_medians[k] = float(col.median()) if not col.empty else None
+
+    for sec_name, grp in df_s.groupby(df_s["sector"].fillna("Other")):
+        s_map: Dict[str, Optional[float]] = {}
+        for k in PRED_METRIC_KEYS:
+            col = pd.to_numeric(grp[k], errors="coerce") if k in grp.columns else pd.Series(dtype=float)
+            if k in ("peRatio", "pbRatio"):
+                col = col[col > 0]
+            col = col.dropna()
+            s_map[k] = float(col.median()) if len(col) >= 3 else mkt_medians.get(k)
+        sec_medians[str(sec_name)] = s_map
+
+    def _fn(v: Any) -> Optional[float]:
+        if v is None or pd.isna(v):
+            return None
+        try:
+            fv = float(v)
+            return fv if pd.notna(fv) else None
+        except Exception:
+            return None
+
+    details_by_id: Dict[str, Dict[str, Any]] = {}
+    rows_out: List[Dict[str, Any]] = []
+
+    for _, row in df_s.iterrows():
+        rid = str(row.get("primarySymbol") or row.get("isin") or row.name)
+        sec = str(row.get("sector") or "Other")
+        s_med = sec_medians.get(sec, mkt_medians)
+        is_fin = bool(re.search(r"financ|bank|insurance|nbfc", sec, re.I))
+        checks: List[Dict[str, Any]] = []
+
+        def _add_chk(
+            key: str,
+            label: str,
+            val: Optional[float],
+            med: Optional[float],
+            fmt_fn: Any,
+            bench_txt: str,
+            higher_better: bool,
+            t_ok: float,
+            t_bad: Optional[float],
+            buy_fn: Any,
+            sell_fn: Any,
+            sec_cmp: bool = True,
+        ) -> None:
+            med_txt = fmt_fn(med) if med is not None else "—"
+            if val is None:
+                checks.append({
+                    "key": key, "label": label, "val": None, "med": med,
+                    "valTxt": "—", "medTxt": med_txt, "benchText": bench_txt,
+                    "status": "NA", "beatsSector": False, "note": "Metric not reported for this company.",
+                })
+                return
+            beats = False
+            if sec_cmp and med is not None:
+                beats = (val > med) if higher_better else (val < med)
+            status = "WARN"
+            if higher_better:
+                if val >= t_ok or (sec_cmp and med is not None and val >= med and val > 0):
+                    status = "PASS"
+                if t_bad is not None and val <= t_bad:
+                    status = "FAIL"
+                elif status != "PASS" and sec_cmp and med is not None and val < med * 0.75:
+                    status = "FAIL"
+            else:
+                if val <= t_ok and (med is None or not sec_cmp or val <= med * 1.15):
+                    status = "PASS"
+                if t_bad is not None and val >= t_bad:
+                    status = "FAIL"
+                elif status != "PASS" and sec_cmp and med is not None and val > med * 1.55:
+                    status = "FAIL"
+            note = buy_fn(val, med) if status == "PASS" else (sell_fn(val, med) if status == "FAIL" else f"Near sector median ({med_txt}) — monitor trend.")
+            checks.append({
+                "key": key, "label": label, "val": val, "med": med,
+                "valTxt": fmt_fn(val), "medTxt": med_txt, "benchText": bench_txt,
+                "status": status, "beatsSector": beats, "note": note,
+            })
+
+        f_pct1 = lambda x: f"{x:+.1f}%"
+        f_pctp = lambda x: f"{x:.1f}%"
+        f_x1 = lambda x: f"{x:.1f}x"
+        f_num2 = lambda x: f"{x:.2f}"
+        f_inr2 = lambda x: f"₹{x:,.2f}"
+
+        _add_chk("roce", "ROCE % (Capital Efficiency)", _fn(row.get("roce")), s_med.get("roce"), f_pctp, "≥ 18% & > Sec Med", True, 18.0, 8.0,
+                 lambda v, m: f"High capital efficiency ({v:.1f}%) outperforms sector median ({f_pctp(m) if m is not None else '—'}).",
+                 lambda v, m: f"Weak return on capital ({v:.1f}%) trails sector median ({f_pctp(m) if m is not None else '—'}) — value destruction risk.")
+        _add_chk("roe", "ROE % (Shareholder Return)", _fn(row.get("roe")), s_med.get("roe"), f_pctp, "≥ 15% & > Sec Med", True, 15.0, 6.0,
+                 lambda v, m: f"Strong equity compounding at {v:.1f}% vs sector median {f_pctp(m) if m is not None else '—'}.",
+                 lambda v, m: f"Sub-par ROE ({v:.1f}%) lags sector benchmark ({f_pctp(m) if m is not None else '—'}) and FD yields.")
+        _add_chk("revenueGrowth1Y", "Revenue Growth 1Y", _fn(row.get("revenueGrowth1Y")), s_med.get("revenueGrowth1Y"), f_pct1, "≥ 12% & > Sec Med", True, 12.0, -2.0,
+                 lambda v, m: f"Healthy top-line expansion ({v:+.1f}%) beating peers ({f_pct1(m) if m is not None else '—'}).",
+                 lambda v, m: f"Shrinking/stagnant sales ({v:+.1f}%) vs sector ({f_pct1(m) if m is not None else '—'}) signals demand pressure.")
+        _add_chk("netProfitGrowth1Y", "Net Profit (PAT) Growth 1Y", _fn(row.get("netProfitGrowth1Y")), s_med.get("netProfitGrowth1Y"), f_pct1, "≥ 15% & > Sec Med", True, 15.0, -5.0,
+                 lambda v, m: f"Strong bottom-line momentum ({v:+.1f}%) ahead of peers ({f_pct1(m) if m is not None else '—'}).",
+                 lambda v, m: f"Profit contraction ({v:+.1f}%) weakens earnings visibility vs sector ({f_pct1(m) if m is not None else '—'}).")
+        _add_chk("opmEbitdaPct", "OPM / EBITDA Margin %", _fn(row.get("opmEbitdaPct")), s_med.get("opmEbitdaPct"), f_pctp, "≥ 15% & > Sec Med", True, 15.0, 4.0,
+                 lambda v, m: f"Superior pricing power ({v:.1f}%) beats sector margin ({f_pctp(m) if m is not None else '—'}).",
+                 lambda v, m: f"Thin/negative operating margin ({v:.1f}%) leaves little buffer against cost inflation.")
+        _add_chk("freeCashFlowCr", "Free Cash Flow (FCF Cr)", _fn(row.get("freeCashFlowCr")), s_med.get("freeCashFlowCr"), fmt_cr, "> ₹0 & > Sec Med", True, 50.0, -50.0,
+                 lambda v, m: f"Generates real cash surplus ({fmt_cr(v)}) vs sector median {fmt_cr(m)}.",
+                 lambda v, m: f"Negative FCF ({fmt_cr(v)}) means business burns cash beyond operating inflows.")
+
+        eps_v = _fn(row.get("eps"))
+        pe_v = _fn(row.get("peRatio"))
+        if eps_v is not None and eps_v <= 0:
+            checks.append({
+                "key": "peRatio", "label": "P/E Valuation Ratio", "val": pe_v, "med": s_med.get("peRatio"),
+                "valTxt": f_x1(pe_v) if pe_v is not None else "Loss", "medTxt": f_x1(s_med["peRatio"]) if s_med.get("peRatio") is not None else "—",
+                "benchText": "Positive & ≤ Sec Med", "status": "FAIL", "beatsSector": False,
+                "note": f"Loss-making TTM EPS (₹{eps_v:,.2f}) prevents valuation support — speculative risk.",
+            })
+        else:
+            _add_chk("peRatio", "P/E Valuation Ratio", pe_v, s_med.get("peRatio"), f_x1, "≤ 28x & ≤ Sec Med", False, 28.0, 60.0,
+                     lambda v, m: f"Reasonable valuation ({v:.1f}x) vs sector median ({f_x1(m) if m is not None else '—'}) offers margin of safety.",
+                     lambda v, m: f"Expensive P/E ({v:.1f}x) trades steeply above sector median ({f_x1(m) if m is not None else '—'}) — de-rating risk.")
+
+        _add_chk("pbRatio", "P/B Valuation Ratio", _fn(row.get("pbRatio")), s_med.get("pbRatio"), f_x1, "≤ 4.5x & ≤ Sec Med", False, 4.5, 11.0,
+                 lambda v, m: f"Reasonable Price-to-Book ({v:.1f}x) relative to peers ({f_x1(m) if m is not None else '—'}).",
+                 lambda v, m: f"Stretched Book multiple ({v:.1f}x) compared with sector ({f_x1(m) if m is not None else '—'}).")
+
+        de_v = _fn(row.get("debtToEquity"))
+        if is_fin:
+            checks.append({
+                "key": "debtToEquity", "label": "Debt-to-Equity (D/E)", "val": de_v, "med": s_med.get("debtToEquity"),
+                "valTxt": f_num2(de_v) if de_v is not None else "—", "medTxt": f_num2(s_med["debtToEquity"]) if s_med.get("debtToEquity") is not None else "—",
+                "benchText": "Bank/NBFC (Leverage Exempt)", "status": "PASS", "beatsSector": False,
+                "note": "Financials use deposits/borrowings as raw material; evaluate ROE & P/B instead.",
+            })
+        else:
+            _add_chk("debtToEquity", "Debt-to-Equity (D/E)", de_v, s_med.get("debtToEquity"), f_num2, "≤ 0.50 (Low Debt)", False, 0.50, 1.35,
+                     lambda v, m: f"Conservative balance sheet (D/E {v:.2f}) protects downside in high-rate cycles.",
+                     lambda v, m: f"Elevated debt burden (D/E {v:.2f}) strains interest coverage and equity upside.")
+
+        _add_chk("eps", "EPS (TTM ₹)", eps_v, s_med.get("eps"), f_inr2, "> ₹0 & > Sec Med", True, 5.0, 0.0,
+                 lambda v, m: f"Positive earning power per share (₹{v:,.2f}) backs intrinsic value.",
+                 lambda v, m: f"Negative/zero EPS (₹{v:,.2f}) undermines equity value.")
+        _add_chk("promoterHoldingPct", "Promoter Skin (%)", _fn(row.get("promoterHoldingPct")), s_med.get("promoterHoldingPct"), f_pctp, "≥ 45% Aligned", True, 45.0, 20.0,
+                 lambda v, m: f"High promoter ownership ({v:.1f}%) aligns insiders with minority investors.",
+                 lambda v, m: f"Low promoter holding ({v:.1f}%) limits insider alignment.")
+        pl_v = _fn(row.get("promoterPledgedOfHoldingPct"))
+        _add_chk("promoterPledgedOfHoldingPct", "Promoter Pledged %", pl_v, s_med.get("promoterPledgedOfHoldingPct"), f_pctp, "≤ 5% Clean (0% Ideal)", False, 5.0, 25.0,
+                 lambda v, m: f"Minimal/zero promoter pledge ({v:.1f}%) eliminates forced margin-call risk.",
+                 lambda v, m: f"Heavy promoter pledging ({v:.1f}%) exposes shareholders to forced lender liquidation.",
+                 False)
+        unpl_v = _fn(row.get("unpledgedPromoterPct"))
+        _add_chk("unpledgedPromoterPct", "Unpledged Equity (%)", unpl_v, s_med.get("unpledgedPromoterPct"), f_pctp, "≥ 40% Clean Skin", True, 40.0, 15.0,
+                 lambda v, m: f"Strong unencumbered promoter stake ({v:.1f}% of company equity).",
+                 lambda v, m: f"Low clean unpledged promoter equity ({v:.1f}%).")
+        fii_v = _fn(row.get("fiiHoldingPct")) or 0.0
+        dii_v = _fn(row.get("diiHoldingPct")) or 0.0
+        inst_d3 = _fn(row.get("instChange3MPct"))
+        _add_chk("instChange3MPct", "FII + DII 3M Flow Δ", inst_d3, s_med.get("instChange3MPct"), f_pct1, "> 0% Accumulation", True, 0.15, -1.5,
+                 lambda v, m: f"Institutional smart money accumulating ({v:+.1f}% in 3M; FII {fii_v:.1f}% + DII {dii_v:.1f}%).",
+                 lambda v, m: f"Institutional distribution ({v:+.1f}% 3M reduction by FII+DII) signals waning conviction.")
+        sig_v = _fn(row.get("signalScore"))
+        _add_chk("signalScore", "5-Pillar Fundamental Score", sig_v, s_med.get("signalScore"), lambda x: f"{int(round(x))}/100", "≥ 65 Strong | < 42 Weak", True, 65.0, 40.0,
+                 lambda v, m: f"High multi-pillar score ({int(round(v))}/100) outperforms sector median ({int(round(m)) if m is not None else '—'}).",
+                 lambda v, m: f"Weak composite pillar score ({int(round(v))}/100) reflects multi-factor fundamental lag.")
+
+        valid = [c for c in checks if c["status"] != "NA"]
+        pass_cnt = sum(1 for c in valid if c["status"] == "PASS")
+        warn_cnt = sum(1 for c in valid if c["status"] == "WARN")
+        fail_cnt = sum(1 for c in valid if c["status"] == "FAIL")
+        sec_eval = [c for c in valid if c["med"] is not None and c["key"] != "promoterPledgedOfHoldingPct"]
+        sec_beats = sum(1 for c in sec_eval if c["beatsSector"])
+        sec_beat_pct = int(round((sec_beats / len(sec_eval)) * 100)) if sec_eval else 0
+
+        sig_norm = sig_v if sig_v is not None else 50.0
+        pass_norm = (pass_cnt / len(valid)) * 100.0 if valid else 50.0
+        fail_pen = fail_cnt * 3.5
+        flow_bonus = 0.0
+        if inst_d3 is not None:
+            flow_bonus += max(-6.0, min(6.0, inst_d3 * 2.5))
+        if pl_v is not None and pl_v >= 25.0:
+            flow_bonus -= 7.0
+        if pl_v is not None and pl_v == 0.0 and (unpl_v or 0.0) >= 40.0:
+            flow_bonus += 3.0
+        raw_sc = 0.50 * sig_norm + 0.30 * pass_norm + 0.20 * sec_beat_pct + flow_bonus - fail_pen
+        pred_score = int(round(max(0.0, min(100.0, raw_sc))))
+
+        pred_action = "INSUFFICIENT DATA"
+        if len(valid) >= 6:
+            if pred_score >= 73 and fail_cnt <= 2:
+                pred_action = "STRONG BUY"
+            elif pred_score >= 59 and fail_cnt <= 4:
+                pred_action = "BUY"
+            elif pred_score >= 44:
+                pred_action = "HOLD"
+            elif pred_score >= 31:
+                pred_action = "SELL"
+            else:
+                pred_action = "STRONG SELL"
+
+        buy_reasons = [c["note"] for c in valid if c["status"] == "PASS"]
+        sell_reasons = [c["note"] for c in valid if c["status"] == "FAIL"]
+        if not sell_reasons and warn_cnt > 0:
+            sell_reasons = [f"{c['label']}: {c['note']}" for c in valid if c["status"] == "WARN"][:2]
+        if not buy_reasons:
+            buy_reasons = ["Limited fundamental strengths detected relative to sector median and target benchmarks."]
+        if not sell_reasons:
+            sell_reasons = ["No major fundamental or governance red flags flagged across tracked indicators."]
+
+        if pred_action in ("STRONG BUY", "BUY"):
+            summary_txt = f"BUY Edge ({sec_beats}/{len(sec_eval)} beat sec): " + " ".join(buy_reasons[:2])
+        elif pred_action in ("SELL", "STRONG SELL"):
+            summary_txt = f"SELL Risk ({fail_cnt} fails): " + " ".join(sell_reasons[:2])
+        else:
+            summary_txt = f"Balanced ({pass_cnt} pass / {fail_cnt} fail): Watch triggers vs sector."
+
+        details_by_id[rid] = {
+            "id": rid,
+            "symbol": str(row.get("primarySymbol") or ""),
+            "name": str(row.get("name") or ""),
+            "sector": sec,
+            "exchange": str(row.get("exchange") or ""),
+            "price": _fn(row.get("price")),
+            "changePct": _fn(row.get("changePct")),
+            "marketCapCr": _fn(row.get("marketCapCr")),
+            "predScore": pred_score,
+            "predAction": pred_action,
+            "passCount": pass_cnt,
+            "warnCount": warn_cnt,
+            "failCount": fail_cnt,
+            "secBeats": sec_beats,
+            "secTotal": len(sec_eval),
+            "sectorBeatPct": sec_beat_pct,
+            "checks": checks,
+            "buyReasons": buy_reasons,
+            "sellReasons": sell_reasons,
+            "summaryText": summary_txt,
+        }
+        rows_out.append({
+            "id": rid,
+            "primarySymbol": str(row.get("primarySymbol") or ""),
+            "nseSymbol": row.get("nseSymbol"),
+            "bseSymbol": row.get("bseSymbol"),
+            "bseCode": row.get("bseCode"),
+            "isin": row.get("isin"),
+            "name": str(row.get("name") or ""),
+            "exchange": str(row.get("exchange") or ""),
+            "sector": sec,
+            "industry": row.get("industry"),
+            "marketCapCr": _fn(row.get("marketCapCr")),
+            "price": _fn(row.get("price")),
+            "roce": _fn(row.get("roce")),
+            "peRatio": pe_v,
+            "debtToEquity": de_v,
+            "instChange3MPct": inst_d3,
+            "promoterPledgedOfHoldingPct": pl_v,
+            "predAction": pred_action,
+            "predScore": pred_score,
+            "secBeats": sec_beats,
+            "secTotal": len(sec_eval),
+            "sectorBeatPct": sec_beat_pct,
+            "passCount": pass_cnt,
+            "failCount": fail_cnt,
+            "summaryText": summary_txt,
+        })
+
+    pred_df = pd.DataFrame(rows_out)
+    # Assign intra-sector rank
+    pred_df["sectorRank"] = pred_df.groupby("sector")["predScore"].rank(method="first", ascending=False).astype(int)
+    pred_df["sectorCount"] = pred_df.groupby("sector")["predScore"].transform("count").astype(int)
+    for _, pr in pred_df.iterrows():
+        d = details_by_id.get(pr["id"])
+        if d:
+            d["sectorRank"] = int(pr["sectorRank"])
+            d["sectorCount"] = int(pr["sectorCount"])
+    return pred_df, sec_medians, details_by_id
+
+
 def _init_widget_state() -> None:
     defaults = {
         "k_search": "",
@@ -1272,6 +1573,12 @@ def _init_widget_state() -> None:
         "learn_search": "",
         "learn_focus": "ALL",
         "learn_hide_done": False,
+        "pred_search": "",
+        "pred_act": "All Ranked Predictions",
+        "pred_ex": "All (NSE & BSE)",
+        "pred_sec": "All Sectors",
+        "pred_mcap": "MCap >= ₹500 Cr (Liquid)",
+        "pred_peer_b": "Auto: #1 Sector Top Peer",
         "a_thr_in": 0.0,
     }
     for k, v in defaults.items():
@@ -1283,6 +1590,7 @@ def _init_widget_state() -> None:
         "fii_hold_min", "dii_hold_min", "fii_p_min", "fii_p_max",
         "pl_pct_min", "pl_pct_max", "pl_prom_min", "pl_val_min", "pl_p_min", "pl_p_max",
         "unpl_eq_min", "unpl_prom_min", "unpl_val_min", "unpl_de_max", "unpl_p_min", "unpl_p_max",
+        "pred_min_beats", "pred_max_pledge", "pred_min_inst", "pred_min_roce", "pred_p_min", "pred_p_max",
     ]:
         st.session_state.setdefault(k, None)
     st.session_state.setdefault("nav_view_key", "screener")
@@ -1416,10 +1724,11 @@ def main() -> None:
     trig_cnt = sum(1 for a, ev in alert_evals if a.get("enabled", True) is not False and ev["triggered"])
 
     # Slim single-row top navigation & actions bar (zero bulky upper headers/filters)
-    nav_keys = ["screener", "signals", "fii", "pledge", "unpledge", "events", "news", "learn", "deepdive", "alerts"]
+    nav_keys = ["screener", "signals", "predict", "fii", "pledge", "unpledge", "events", "news", "learn", "deepdive", "alerts"]
     nav_labels = {
         "screener": "📊 Screener",
         "signals": f"🎯 Signals ({buy_cnt:,} B · {sell_cnt:,} S)",
+        "predict": "🔮 Predict",
         "fii": "🏦 FII / DII",
         "pledge": "🔒 Pledge",
         "unpledge": "🔓 Unpledge",
@@ -1575,6 +1884,41 @@ def main() -> None:
             sf1, sf2 = st.columns(2)
             sig_fii_min = sf1.number_input("Min FII %", step=1.0, key="s_fii", placeholder="5")
             sig_dii_min = sf2.number_input("Min DII %", step=1.0, key="s_dii", placeholder="5")
+
+        elif view == "predict":
+            prh1, prh2 = st.columns([2, 1])
+            prh1.markdown("**Prediction Filters**")
+            prh2.button("↺ Reset", key="btn_reset_pred", on_click=_reset_predict_cb, use_container_width=True)
+            st.caption("All-indicator comparative Buy/Sell justification")
+
+            pred_search = st.text_input("Search Stock / Symbol / Sector", key="pred_search", placeholder="TCS, SHARDACROP, BEL...")
+            pred_act = st.selectbox(
+                "Prediction Verdict",
+                [
+                    "All Ranked Predictions",
+                    "Buy + Strong Buy (Predicted Winners)",
+                    "Strong Buy Candidates Only",
+                    "Hold / Neutral Monitor",
+                    "Sell + Strong Sell (Exit Candidates)",
+                    "Strong Sell Alerts Only",
+                ],
+                key="pred_act",
+            )
+            pred_ex = st.selectbox("Exchange", ["All (NSE & BSE)", "All NSE Listed", "All BSE Listed", "NSE & BSE", "NSE", "BSE"], key="pred_ex")
+            pred_sec = st.selectbox("Sector", sectors, key="pred_sec")
+            pred_mcap = st.selectbox(
+                "Market Cap Tier",
+                ["MCap >= ₹500 Cr (Liquid)", "All Caps", "Large Cap (> ₹20,000 Cr)", "Mid Cap (₹5,000 – ₹20,000 Cr)", "Small Cap (₹500 – ₹5,000 Cr)"],
+                key="pred_mcap",
+            )
+            st.markdown("**Conviction Thresholds**")
+            pc_1, pc_2 = st.columns(2)
+            pred_min_beats = pc_1.number_input("Min Sec Beats", step=1.0, key="pred_min_beats", placeholder="6")
+            pred_max_pledge = pc_2.number_input("Max Pledge %", step=1.0, key="pred_max_pledge", placeholder="5")
+            pred_min_inst = pc_1.number_input("Min Inst 3M Δ", step=0.1, key="pred_min_inst", placeholder="0")
+            pred_min_roce = pc_2.number_input("Min ROCE %", step=1.0, key="pred_min_roce", placeholder="15")
+            pred_p_min = pc_1.number_input("Min Price ₹", step=10.0, key="pred_p_min", placeholder="50")
+            pred_p_max = pc_2.number_input("Max Price ₹", step=10.0, key="pred_p_max", placeholder="3000")
 
         elif view == "fii":
             fh1, fh2 = st.columns([2, 1])
@@ -2155,6 +2499,262 @@ def main() -> None:
                 "drivers": "Key Drivers & Risk Flags",
             },
         )
+
+    # =========================================================================
+    # VIEW: COMPARATIVE STOCK PREDICTION (ALL-INDICATOR WHY BUY / WHY SELL)
+    # =========================================================================
+    elif view == "predict":
+        st.caption(
+            "Comparative forward Buy / Sell predictions combining all 15+ fundamental, valuation, leverage, FII/DII flow, and Promoter Pledge/Unpledge indicators against Same-Sector Medians & Ideal Targets."
+        )
+        sig_key = f"{len(df_scored_default)}_{meta.get('livePricesAt', '')}_{meta.get('generatedAt', '')}"
+        pred_all_df, pred_sec_medians, pred_details = build_comparative_predictions(df_scored_default, sig_key)
+
+        df_p = filter_exchange(pred_all_df, pred_ex)
+        df_p = filter_mcap(df_p, pred_mcap)
+        if pred_sec != "All Sectors":
+            df_p = df_p[df_p["sector"] == pred_sec]
+        if pred_search.strip():
+            pq = pred_search.strip().lower()
+            df_p = df_p[
+                df_p["primarySymbol"].fillna("").str.lower().str.contains(pq, regex=False)
+                | df_p["nseSymbol"].fillna("").str.lower().str.contains(pq, regex=False)
+                | df_p["bseSymbol"].fillna("").str.lower().str.contains(pq, regex=False)
+                | df_p["name"].fillna("").str.lower().str.contains(pq, regex=False)
+                | df_p["sector"].fillna("").str.lower().str.contains(pq, regex=False)
+            ]
+
+        if pred_act == "Buy + Strong Buy (Predicted Winners)":
+            df_p = df_p[df_p["predAction"].isin(["STRONG BUY", "BUY"])]
+        elif pred_act == "Strong Buy Candidates Only":
+            df_p = df_p[df_p["predAction"] == "STRONG BUY"]
+        elif pred_act == "Hold / Neutral Monitor":
+            df_p = df_p[df_p["predAction"] == "HOLD"]
+        elif pred_act == "Sell + Strong Sell (Exit Candidates)":
+            df_p = df_p[df_p["predAction"].isin(["SELL", "STRONG SELL"])]
+        elif pred_act == "Strong Sell Alerts Only":
+            df_p = df_p[df_p["predAction"] == "STRONG SELL"]
+
+        if pred_min_beats is not None:
+            df_p = df_p[df_p["secBeats"] >= pred_min_beats]
+        if pred_max_pledge is not None:
+            df_p = df_p[df_p["promoterPledgedOfHoldingPct"].notna() & (df_p["promoterPledgedOfHoldingPct"] <= pred_max_pledge)]
+        if pred_min_inst is not None:
+            df_p = df_p[df_p["instChange3MPct"].notna() & (df_p["instChange3MPct"] >= pred_min_inst)]
+        if pred_min_roce is not None:
+            df_p = df_p[df_p["roce"].notna() & (df_p["roce"] >= pred_min_roce)]
+        if pred_p_min is not None:
+            df_p = df_p[df_p["price"].notna() & (df_p["price"] >= pred_p_min)]
+        if pred_p_max is not None:
+            df_p = df_p[df_p["price"].notna() & (df_p["price"] <= pred_p_max)]
+
+        df_p_sorted = df_p.sort_values(["predScore", "sectorBeatPct", "marketCapCr"], ascending=[False, False, False], na_position="last")
+        p_buy_cnt = int(df_p_sorted["predAction"].isin(["STRONG BUY", "BUY"]).sum())
+        p_hold_cnt = int((df_p_sorted["predAction"] == "HOLD").sum())
+        p_sell_cnt = int(df_p_sorted["predAction"].isin(["SELL", "STRONG SELL"]).sum())
+        p_valid_beat = df_p_sorted[df_p_sorted["secTotal"] > 0]["sectorBeatPct"]
+        p_avg_beat = int(round(float(p_valid_beat.mean()))) if not p_valid_beat.empty else 0
+
+        pk1, pk2, pk3, pk4, pk5 = st.columns(5)
+        pk1.metric("Evaluated Stocks", f"{len(df_p_sorted):,}", "Using 15+ fundamental & flow metrics")
+        pk2.metric("Predicted BUY Candidates", f"{p_buy_cnt:,}", "Strong Buy + Buy · Beats peers")
+        pk3.metric("Hold / Watch Stance", f"{p_hold_cnt:,}", "Mixed indicators")
+        pk4.metric("Predicted SELL / Exit", f"{p_sell_cnt:,}", "Weak ROCE, pricey val, debt or pledge")
+        pk5.metric("Avg Sector-Beat Rate", f"{p_avg_beat}%", "Metrics outperforming sector median")
+
+        if df_p_sorted.empty:
+            st.info("No predictions match your current filters. Click Reset in the left sidebar.")
+        else:
+            pick_opts = df_p_sorted.apply(
+                lambda r: f"{r['primarySymbol']} — {r['name']} ({r['predAction']} · {int(r['predScore'])}/100)", axis=1
+            ).tolist()
+            pick_ids = df_p_sorted["id"].tolist()
+
+            buys_sub = df_p_sorted[df_p_sorted["predAction"].isin(["STRONG BUY", "BUY"])]
+            sells_sub = df_p_sorted[df_p_sorted["predAction"].isin(["SELL", "STRONG SELL"])].sort_values(["predScore", "failCount"], ascending=[True, False])
+            top_buy_id = buys_sub.iloc[0]["id"] if not buys_sub.empty else pick_ids[0]
+            top_sell_id = sells_sub.iloc[0]["id"] if not sells_sub.empty else pick_ids[-1]
+
+            if st.session_state.get("pred_focus_id") not in pick_ids:
+                st.session_state["pred_focus_id"] = top_buy_id
+
+            def _set_focus_id(fid: str) -> None:
+                st.session_state["pred_focus_id"] = fid
+                for idx_i, pid in enumerate(pick_ids):
+                    if pid == fid:
+                        st.session_state["pred_pick_idx"] = idx_i
+                        break
+
+            def _on_pick_change() -> None:
+                i = st.session_state.get("pred_pick_idx", 0)
+                if 0 <= i < len(pick_ids):
+                    st.session_state["pred_focus_id"] = pick_ids[i]
+
+            cur_focus_idx = pick_ids.index(st.session_state["pred_focus_id"]) if st.session_state.get("pred_focus_id") in pick_ids else 0
+            st.session_state.setdefault("pred_pick_idx", cur_focus_idx)
+            if st.session_state["pred_pick_idx"] != cur_focus_idx:
+                st.session_state["pred_pick_idx"] = cur_focus_idx
+
+            sel_c1, sel_c2, sel_c3, sel_c4 = st.columns([2.8, 1.8, 0.9, 0.9])
+            sel_c1.selectbox(
+                "Inspect Stock A (Comparative Rationale)",
+                range(len(pick_opts)),
+                key="pred_pick_idx",
+                format_func=lambda i: pick_opts[i],
+                on_change=_on_pick_change,
+            )
+            peer_choices = ["Auto: #1 Sector Top Peer"] + sorted([str(s) for s in pred_all_df["primarySymbol"].dropna().unique()])
+            peer_pick = sel_c2.selectbox("Compare vs Peer Stock B", peer_choices, key="pred_peer_b")
+            sel_c3.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
+            sel_c3.button("🏆 Top Buy", use_container_width=True, on_click=_set_focus_id, args=(top_buy_id,))
+            sel_c4.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
+            sel_c4.button("⚠️ Top Sell", use_container_width=True, on_click=_set_focus_id, args=(top_sell_id,))
+
+            stock_a = pred_details[pick_ids[st.session_state["pred_pick_idx"]]]
+            stock_b = None
+            if peer_pick != "Auto: #1 Sector Top Peer":
+                m_b = pred_all_df[pred_all_df["primarySymbol"] == peer_pick]
+                if not m_b.empty:
+                    stock_b = pred_details.get(m_b.iloc[0]["id"])
+            if stock_b is None or stock_b["id"] == stock_a["id"]:
+                peers_same = pred_all_df[
+                    (pred_all_df["sector"] == stock_a["sector"])
+                    & (pred_all_df["id"] != stock_a["id"])
+                    & (pred_all_df["marketCapCr"].fillna(0) >= 500)
+                ].sort_values("predScore", ascending=False)
+                if not peers_same.empty:
+                    stock_b = pred_details.get(peers_same.iloc[0]["id"])
+
+            st.subheader(
+                f"{stock_a['symbol']} — {stock_a['name']} · {stock_a['predAction']} ({stock_a['predScore']}/100)"
+            )
+            chg_txt = f"{stock_a['changePct']:+.2f}%" if stock_a["changePct"] is not None else "—"
+            st.caption(
+                f"Sector Rank: **#{stock_a['sectorRank']} of {stock_a['sectorCount']} in {stock_a['sector']}** · "
+                f"Beats **{stock_a['secBeats']}/{stock_a['secTotal']}** Sector Medians · "
+                f"Live Price: **{_fnum(stock_a['price'], prefix='₹')}** ({chg_txt}) · "
+                f"MCap: **{fmt_cr(stock_a['marketCapCr'])}** · Pass **{stock_a['passCount']}** / Warn **{stock_a['warnCount']}** / Fail **{stock_a['failCount']}**"
+            )
+
+            rb1, rb2 = st.columns(2)
+            with rb1:
+                buy_li = "".join(f"<li>{html.escape(x)}</li>" for x in stock_a["buyReasons"][:5])
+                st.markdown(
+                    f"<div class='sig-card-box' style='border-left:3px solid #10b981;'>"
+                    f"<strong>✅ Why Buy / Comparative Bullish Strengths</strong>"
+                    f"<ul style='margin:6px 0 0;padding-left:18px;font-size:12.5px;color:#cbd5e1;'>{buy_li}</ul></div>",
+                    unsafe_allow_html=True,
+                )
+            with rb2:
+                sell_li = "".join(f"<li>{html.escape(x)}</li>" for x in stock_a["sellReasons"][:5])
+                st.markdown(
+                    f"<div class='sig-card-box' style='border-left:3px solid #ef4444;'>"
+                    f"<strong>⚠️ Why Sell / Comparative Risks &amp; Weaknesses</strong>"
+                    f"<ul style='margin:6px 0 0;padding-left:18px;font-size:12.5px;color:#cbd5e1;'>{sell_li}</ul></div>",
+                    unsafe_allow_html=True,
+                )
+
+            b_map = {c["key"]: c for c in stock_b["checks"]} if stock_b else {}
+            b_col_lbl = f"{stock_b['symbol']} ({'Compare B' if peer_pick != 'Auto: #1 Sector Top Peer' else 'Sector Top Peer'})" if stock_b else "Peer Stock B"
+            matrix_rows = [
+                {
+                    "Dashboard Indicator": "Live Price & 1D Move",
+                    f"{stock_a['symbol']} (Stock A)": f"₹{stock_a['price']:,.2f} ({stock_a['changePct']:+.2f}%)" if stock_a["price"] is not None and stock_a["changePct"] is not None else (_fnum(stock_a["price"], prefix="₹")),
+                    b_col_lbl: _fnum(stock_b["price"], prefix="₹") if stock_b else "—",
+                    "Same-Sector Median": "—",
+                    "Ideal Benchmark": "Liquidity & Trend",
+                    "Status vs Benchmark": "MARKET",
+                    "Comparative Interpretation": "Current traded NSE/BSE price anchor for valuation multiples.",
+                },
+                {
+                    "Dashboard Indicator": "Market Cap Tier",
+                    f"{stock_a['symbol']} (Stock A)": fmt_cr(stock_a["marketCapCr"]),
+                    b_col_lbl: fmt_cr(stock_b["marketCapCr"]) if stock_b else "—",
+                    "Same-Sector Median": "≥ ₹500 Cr",
+                    "Ideal Benchmark": "≥ ₹500 Cr Liquid",
+                    "Status vs Benchmark": "✅ INVESTABLE" if (stock_a["marketCapCr"] or 0) >= 500 else "⚠️ SMALL/MICRO",
+                    "Comparative Interpretation": "Institutional liquidity tier supports clean entry/exit." if (stock_a["marketCapCr"] or 0) >= 500 else "Small/Micro-cap size requires strict liquidity caution.",
+                },
+            ]
+            for chk in stock_a["checks"]:
+                b_chk = b_map.get(chk["key"])
+                st_lbl = (
+                    "✅ PASS · BEATS SEC" if (chk["status"] == "PASS" and chk["beatsSector"])
+                    else ("✅ PASS" if chk["status"] == "PASS" else ("🔴 FAIL / SELL RISK" if chk["status"] == "FAIL" else ("⚪ N/A" if chk["status"] == "NA" else "🟡 NEUTRAL / WATCH")))
+                )
+                matrix_rows.append({
+                    "Dashboard Indicator": chk["label"],
+                    f"{stock_a['symbol']} (Stock A)": chk["valTxt"],
+                    b_col_lbl: b_chk["valTxt"] if b_chk else "—",
+                    "Same-Sector Median": chk["medTxt"],
+                    "Ideal Benchmark": chk["benchText"],
+                    "Status vs Benchmark": st_lbl,
+                    "Comparative Interpretation": chk["note"],
+                })
+            st.dataframe(pd.DataFrame(matrix_rows), use_container_width=True, height=440, hide_index=True)
+
+            sp_l, sp_r = st.columns(2)
+            with sp_l:
+                st.subheader("🟢 Top Predicted BUY Stocks")
+                for _, rr in buys_sub.head(5).iterrows():
+                    st.markdown(
+                        f"<div class='sig-card-box' style='border-left:3px solid #10b981;'>"
+                        f"<div style='display:flex;justify-content:space-between;'><strong>{html.escape(rr['primarySymbol'])} — {html.escape(rr['name'])}</strong>"
+                        f"<span class='pill-buy'>{html.escape(rr['predAction'])} ({int(rr['predScore'])}/100)</span></div>"
+                        f"<div style='font-size:12px;color:#94a3b8;margin-top:4px;'>#{int(rr['sectorRank'])} {html.escape(rr['sector'])} · "
+                        f"Price {_fnum(rr['price'], prefix='₹')} · Beat {int(rr['secBeats'])}/{int(rr['secTotal'])} Sec · Pass {int(rr['passCount'])} / Fail {int(rr['failCount'])}</div>"
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
+            with sp_r:
+                st.subheader("🔴 Top Predicted SELL / Exit Alerts")
+                for _, rr in sells_sub.head(5).iterrows():
+                    st.markdown(
+                        f"<div class='sig-card-box' style='border-left:3px solid #ef4444;'>"
+                        f"<div style='display:flex;justify-content:space-between;'><strong>{html.escape(rr['primarySymbol'])} — {html.escape(rr['name'])}</strong>"
+                        f"<span class='pill-sell'>{html.escape(rr['predAction'])} ({int(rr['predScore'])}/100)</span></div>"
+                        f"<div style='font-size:12px;color:#94a3b8;margin-top:4px;'>#{int(rr['sectorRank'])} {html.escape(rr['sector'])} · "
+                        f"Price {_fnum(rr['price'], prefix='₹')} · Beat {int(rr['secBeats'])}/{int(rr['secTotal'])} Sec · Pass {int(rr['passCount'])} / Fail {int(rr['failCount'])}</div>"
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
+
+            pt1, pt2 = st.columns([4.5, 1.4])
+            pt1.subheader(f"All Companies Buy / Sell Prediction Ranking ({len(df_p_sorted):,})")
+            export_pred_cols = ["primarySymbol", "name", "sector", "predAction", "predScore", "sectorRank", "secBeats", "secTotal", "sectorBeatPct", "passCount", "failCount", "price", "roce", "peRatio", "debtToEquity", "instChange3MPct", "promoterPledgedOfHoldingPct", "summaryText"]
+            pt2.download_button(
+                "⬇ Export Predictions CSV",
+                data=df_p_sorted[export_pred_cols].to_csv(index=False).encode("utf-8"),
+                file_name=f"india_comparative_predictions_{len(df_p_sorted)}.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+            st.dataframe(
+                df_p_sorted[export_pred_cols],
+                use_container_width=True,
+                height=520,
+                hide_index=True,
+                column_config={
+                    "primarySymbol": "Symbol",
+                    "name": "Company",
+                    "sector": "Sector",
+                    "predAction": "Prediction",
+                    "predScore": st.column_config.ProgressColumn("Pred Score", min_value=0, max_value=100, format="%d"),
+                    "sectorRank": "Sec Rank",
+                    "secBeats": "Sec Beats",
+                    "secTotal": "Sec Total",
+                    "sectorBeatPct": st.column_config.NumberColumn("Beat %", format="%d%%"),
+                    "passCount": "Pass",
+                    "failCount": "Fail",
+                    "price": st.column_config.NumberColumn("Price (₹)", format="₹%.2f"),
+                    "roce": st.column_config.NumberColumn("ROCE %", format="%.1f%%"),
+                    "peRatio": st.column_config.NumberColumn("P/E", format="%.1f"),
+                    "debtToEquity": st.column_config.NumberColumn("D/E", format="%.2f"),
+                    "instChange3MPct": st.column_config.NumberColumn("FII+DII 3M Δ", format="%.2f%%"),
+                    "promoterPledgedOfHoldingPct": st.column_config.NumberColumn("Pledge %", format="%.1f%%"),
+                    "summaryText": "Comparative Buy / Sell Summary",
+                },
+            )
 
     # =========================================================================
     # VIEW: FII / DII SHAREHOLDING CHANGES
