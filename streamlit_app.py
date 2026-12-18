@@ -692,6 +692,540 @@ def _on_ev_custom_date_cb() -> None:
     st.session_state["ev_date_preset"] = "Custom Date Range"
 
 
+LEARN_FOCUS_LABELS = {
+    "ALL": "All Modules (Concepts + Formulas)",
+    "FORMULA": "Formulas & Ratio Benchmarks",
+    "INDIA": "NSE / BSE Market Structure",
+    "REDFLAG": "Red Flags & Forensics",
+    "CHECKLIST": "Valuation & Buy/Sell Playbooks",
+}
+
+LEARN_TRACK_META = {
+    "history": {
+        "label": "History & Indices",
+        "short": "Origin of stock markets (1602/1875) & Index calculation",
+        "bannerTitle": "Track 0A: History of Share Markets & How Benchmark Indices Work",
+        "bannerDesc": "Trace equity markets from 1602 Amsterdam & 1875 Bombay (banyan tree Dalal Street) through SEBI/NSE electronic trading & T+1 settlement, plus Sensex/Nifty 50 free-float calculation.",
+    },
+    "glossary": {
+        "label": "Basic Terminology",
+        "short": "20 essential stock market terms with definitions & examples",
+        "bannerTitle": "Track 0B: Essential Stock Market Terminology (Definitions & Examples)",
+        "bannerDesc": "Clear plain-English definitions and real ₹ NSE/BSE examples covering Shares, IPOs, Demat, Bull/Bear, Order types, Face Value, Dividends, Ex-Date, Splits, Buybacks, P/E, ROE, and SEBI.",
+    },
+    "beginner": {
+        "label": "1. Beginner",
+        "short": "Financial statements, compounding & Indian taxes",
+        "bannerTitle": "Track 1: Beginner — Indian Stock Market Structure, Financial Statements & Everyday Examples",
+        "bannerDesc": "Build rock-solid fundamentals: NSE/BSE mechanics, Market Cap classification, P&L vs Balance Sheet vs Cash Flow, EPS, Compounding, Annual Reports & Real-Life Analogies.",
+    },
+    "intermediate": {
+        "label": "2. Intermediate",
+        "short": "Profitability, solvency, working capital & valuation multiples",
+        "bannerTitle": "Track 2: Intermediate — Core Fundamental Ratios & Valuation Multiples",
+        "bannerDesc": "Separate elite businesses from debt traps using ROE vs ROCE, OPM, Cash Conversion Cycle, P/E, P/B, PEG, Dividend Retention & Sector Cycles.",
+    },
+    "advanced": {
+        "label": "3. Advanced",
+        "short": "Cash forensics, moats, FII/DII, RPTs & turnarounds",
+        "bannerTitle": "Track 3: Advanced — Forensics, Free Cash Flow, Economic Moats & Governance",
+        "bannerDesc": "Go deeper into CFO/EBITDA quality, Related Party Transactions, Promoter Pledge/Unpledge, FII/DII accumulation, Splits, Demergers & Capex Turnarounds.",
+    },
+    "pro": {
+        "label": "4. Pro",
+        "short": "DCF intrinsic value, sector models & entry/exit gates",
+        "bannerTitle": "Track 4: Pro — Intrinsic DCF Modeling, Sector Frameworks & Pre-Buy Checklists",
+        "bannerDesc": "Master multi-stage DCF valuation, sector-specific valuation playbooks (Banks vs IT vs Capex), 5-pillar scoring weights, and disciplined sell rules.",
+    },
+}
+
+LEARN_CURRICULUM: List[Dict[str, Any]] = [
+    # SECTION 0A: SHARE MARKET HISTORY & INDICES
+    {
+        "id": "hist-1", "level": "history", "focus": "INDIA", "tag": "Global & India History (1602–1875)",
+        "title": "0.1 Birth of Share Markets: Amsterdam 1602 to Bombay Banyan Tree (1875)",
+        "concept": "Modern equity markets began in 1602 when the Dutch East India Company (VOC) issued public shares on the Amsterdam Stock Exchange to fund ocean voyages. In India, cotton & company brokers began trading shares under a banyan tree at Horniman Circle (Dalal Street, Mumbai) in the 1850s.",
+        "formula": "Timeline: 1602 (Amsterdam VOC) → 1792 (NYSE Buttonwood) → 1855 (Bombay Banyan Tree) → 9 July 1875 (BSE founded as Native Share & Stock Brokers' Association).",
+        "example": "BSE (Bombay Stock Exchange) is Asia's oldest stock exchange. Its flagship BSE Sensex (30 bluechip companies, base year 1978–79 = 100) was introduced in 1986 and crossed 80,000+ within 45 years—over 800x wealth compounding before dividends.",
+        "watchout": "Before 1992, Indian trading ran via loud physical 'open-outcry' rings with paper share certificates prone to delays, theft, and fake signatures.",
+        "practiceLabel": "Explore 5,200+ BSE Stocks", "practiceView": "screener", "practicePreset": "All Companies",
+    },
+    {
+        "id": "hist-2", "level": "history", "focus": "INDIA", "tag": "Modern Reforms (1992–1996)",
+        "title": "0.2 1991 Liberalization, SEBI Powers (1992), NSE & Demat Revolution",
+        "concept": "India's 1991 economic opening triggered rapid capital market growth alongside the 1992 Harshad Mehta securities scam. To protect retail investors and eliminate floor manipulation, Parliament empowered SEBI (1992) and established NSE (1994).",
+        "formula": "Key Reforms: SEBI Act (1992 Regulator) → NSE Electronic Screen Trading (1994) → NSDL Dematerialization (1996) → NIFTY 50 Index (Base Nov 1995 = 1,000).",
+        "example": "Electronic matching made price discovery instant and anonymous across every Indian city, while Demat converted risky paper share certificates into safe digital balances held with NSDL/CDSL.",
+        "watchout": "Even with strict SEBI rules today, always inspect Promoter Pledging and corporate disclosures rather than relying on unverified social tips.",
+        "practiceLabel": "Check NSE Quality Leaders", "practiceView": "screener", "practicePreset": "Quality Compounders",
+    },
+    {
+        "id": "hist-3", "level": "history", "focus": "INDIA", "tag": "Modern Digital Era (2000–2026)",
+        "title": "0.3 Market Cycles (2000, 2008, 2020), Mutual Fund SIPs & T+1 Settlement",
+        "concept": "Every decade tests equity discipline: the 2000 Dot-Com bubble, 2008 Global Financial Crisis (~60% crash), and March 2020 COVID shock (~38% drop). Yet long-term Indian GDP and corporate profits lifted Sensex & Nifty to new highs after every downturn.",
+        "formula": "Modern Milestones: T+2 → T+1 Settlement (2023, fastest major market globally) · UPI ASBA IPOs · 15+ Cr Demat Accounts · Record Domestic SIP flows.",
+        "example": "During 2020–2025, steady monthly domestic SIPs (DIIs) frequently absorbed heavy foreign (FII) selling, stabilizing market breadth.",
+        "watchout": "Panicking and selling quality shares at market bottoms turns temporary unrealized volatility into permanent capital loss.",
+        "practiceLabel": "Track Live FII vs DII Flows", "practiceView": "fii", "practicePreset": None,
+    },
+    {
+        "id": "hist-4", "level": "history", "focus": "FORMULA", "tag": "Index Mechanics",
+        "title": "0.4 What Is a Stock Market Index & How Is It Calculated?",
+        "concept": "A stock market index is a statistical thermometer measuring the combined price movement of a curated basket of leading companies so investors can gauge overall market direction at a glance.",
+        "formula": "Index Level = (Current Sum of Free-Float MCap of Constituents / Base Period Free-Float MCap) × Base Value (e.g., Nifty Base = 1,000; Sensex Base = 100).",
+        "example": "India uses Free-Float Market Cap Weighting: if TCS has ₹10L Cr total MCap with 72% locked by promoters, only its ~28% publicly tradable shares (₹2.8L Cr) count toward its Nifty 50 weight!",
+        "watchout": "Heavyweight stocks (HDFC Bank, Reliance, ICICI Bank, Infosys, TCS) strongly move Nifty/Sensex points even when smaller stocks diverge.",
+        "practiceLabel": "Sort Largest MCap Heavyweights", "practiceView": "screener", "practicePreset": "All Companies",
+    },
+    {
+        "id": "hist-5", "level": "history", "focus": "INDIA", "tag": "Indian & Global Indices",
+        "title": "0.5 Benchmark Indices Guide: Sensex, Nifty 50, Sectoral & Global Peers",
+        "concept": "Different indices track distinct slices of the economy—large bluechips, mid-growth firms, banking, IT, volatility, or international US/European economies.",
+        "formula": "Core India: Sensex (30) · Nifty 50 (50) · Nifty Next 50 · Midcap 150 · Smallcap 250 · Bank Nifty · India VIX | Global: S&P 500 · Nasdaq 100 · Dow Jones · FTSE 100.",
+        "example": "India VIX measures expected 30-day market volatility (Fear Gauge): VIX < 13 indicates calm complacency; VIX > 22 indicates heightened fear or event uncertainty.",
+        "watchout": "Midcap & Smallcap indices typically fall 1.5x–2x deeper than Nifty 50 during corrections—align allocation to your holding horizon.",
+        "practiceLabel": "Compare Domestic & Global News", "practiceView": "news", "practicePreset": None,
+    },
+    {
+        "id": "hist-6", "level": "history", "focus": "CHECKLIST", "tag": "Index Rebalancing & ETFs",
+        "title": "0.6 Semi-Annual Index Rebalancing, ETFs & Hurdle Benchmark",
+        "concept": "Indices stay self-cleansing: every March and September, NSE/BSE remove declining firms and induct fast-growing high-MCap leaders. Index Funds & ETFs (e.g., NiftyBees) replicate this automatically.",
+        "formula": "Active Alpha = Your Portfolio CAGR − Nifty 50 TRI CAGR (Total Return Index including reinvested dividends).",
+        "example": "Over 20+ years, Nifty 50 TRI has delivered ~12%–14% CAGR. Active stock picking only adds value if your fundamentally researched companies outperform the index after taxes and effort.",
+        "watchout": "When judging returns, always compare against Nifty 50 TRI (Total Return), not just price-only returns.",
+        "practiceLabel": "Run 5-Pillar Buy/Sell Signals", "practiceView": "signals", "practicePreset": None,
+    },
+    # SECTION 0B: BASIC TERMINOLOGY (20 ESSENTIAL TERMS)
+    {
+        "id": "term-1", "level": "glossary", "focus": "INDIA", "tag": "Ownership Basics",
+        "title": "Term 01: Share / Equity",
+        "concept": "Definition: A unit representing fractional legal ownership in a corporation, granting rights to residual profits (dividends), capital appreciation, and AGM voting.",
+        "formula": "Your Ownership % = (Shares You Hold / Total Diluted Company Shares) × 100.",
+        "example": "Example: Buying 100 shares of ITC at ₹480 (₹48,000 invested) makes you a co-owner eligible for dividends and AGM votes proportional to your shares.",
+        "watchout": "Shareholders rank last in liquidation behind bondholders and banks—always verify balance sheet safety.",
+        "practiceLabel": "Inspect Top Equity Stocks", "practiceView": "screener", "practicePreset": "All Companies",
+    },
+    {
+        "id": "term-2", "level": "glossary", "focus": "INDIA", "tag": "Primary Market",
+        "title": "Term 02: IPO (Initial Public Offering) & FPO",
+        "concept": "Definition: An IPO is the first sale of a private company's shares to public investors to list on NSE/BSE and raise capital. An FPO (Follow-on Public Offer) issues fresh shares after already being listed.",
+        "formula": "Issue Size = Fresh Issue (cash goes into company growth/debt repayment) + Offer For Sale / OFS (cash goes to exiting promoters/PE funds).",
+        "example": "Example: In a ₹1,000 Cr IPO with ₹700 Cr OFS and ₹300 Cr Fresh Issue, only ₹300 Cr funds future business expansion while ₹700 Cr pays early investors.",
+        "watchout": "Never bid blindly for 'grey market listing gain'—check P/E valuation and profit quality against listed peers first.",
+        "practiceLabel": "Track IPO Listings in News", "practiceView": "news", "practicePreset": None,
+    },
+    {
+        "id": "term-3", "level": "glossary", "focus": "FORMULA", "tag": "Company Size",
+        "title": "Term 03: Market Capitalization (MCap)",
+        "concept": "Definition: Total market value of a listed company's equity at the current share price—used to classify Large, Mid, Small, and Micro caps regardless of stock price per share.",
+        "formula": "Market Cap = Live Share Price × Total Shares Outstanding.",
+        "example": "Example: A ₹200 stock with 500 Cr shares (₹1,00,000 Cr MCap) is a giant Large Cap, whereas a ₹4,000 stock with 50 Lakh shares (₹2,000 Cr MCap) is a Small Cap!",
+        "watchout": "Never confuse a 'low share price' (₹25) with a 'cheap company'—always check MCap and P/E.",
+        "practiceLabel": "Filter by MCap Tier", "practiceView": "screener", "practicePreset": "All Companies",
+    },
+    {
+        "id": "term-4", "level": "glossary", "focus": "INDIA", "tag": "Infrastructure",
+        "title": "Term 04: Demat Account, Trading Account & Depositories (NSDL/CDSL)",
+        "concept": "Definition: A Demat (Dematerialized) account securely stores your shares in electronic form at NSDL or CDSL; a Trading account executes buy/sell orders through your broker.",
+        "formula": "3-in-1 Equity Flow: Bank Account (Money) ⇄ Broker Trading Account (Orders) ⇄ NSDL/CDSL Demat (Shares).",
+        "example": "Example: When you buy 10 shares of TCS today on NSE, shares arrive safely in your NSDL/CDSL Demat account on the next business day (T+1 settlement).",
+        "watchout": "Verify holding statements directly via CDSL Easi / NSDL CAS and ensure shares are not wrongly pledged.",
+        "practiceLabel": "Inspect Exchange Coverage", "practiceView": "screener", "practicePreset": "All Companies",
+    },
+    {
+        "id": "term-5", "level": "glossary", "focus": "INDIA", "tag": "Market Cycles",
+        "title": "Term 05: Bull Market vs Bear Market & Correction",
+        "concept": "Definition: A Bull Market is a sustained ≥20% advance powered by rising earnings and confidence. A Correction is a 10%–19% pullback; a Bear Market is a ≥20% decline from recent peaks.",
+        "formula": "Drawdown % = (Current Level − Peak Level) / Peak Level × 100.",
+        "example": "Example: Nifty's fall from ~12,400 to ~7,511 (-39%) in March 2020 was a sharp Bear phase, followed by a multi-year Bull market surpassing 24,000+.",
+        "watchout": "In euphoric Bull markets, poor-quality cyclical stocks surge too—stay anchored to ROCE and FCF.",
+        "practiceLabel": "Screen Quality Compounders", "practiceView": "screener", "practicePreset": "Quality Compounders",
+    },
+    {
+        "id": "term-6", "level": "glossary", "focus": "FORMULA", "tag": "Order Book & Liquidity",
+        "title": "Term 06: Bid Price, Ask Price & Bid-Ask Spread",
+        "concept": "Definition: Bid is the highest price buyers currently offer; Ask (Offer) is the lowest price sellers demand. The gap between them is the Spread, measuring trading liquidity.",
+        "formula": "Spread % = (Best Ask − Best Bid) / Mid Price × 100 (Tight < 0.1% is liquid).",
+        "example": "Example: On Reliance, Bid ₹1,350.00 / Ask ₹1,350.10 gives a tiny ₹0.10 spread. On a thinly traded micro-cap, Bid ₹98 / Ask ₹104 costs you 6% immediately if using a Market Order!",
+        "watchout": "Always check Volume & Spread before buying Small/Micro-caps; use Limit Orders to prevent slippage.",
+        "practiceLabel": "Explore Liquid Stocks (>₹500 Cr)", "practiceView": "signals", "practicePreset": None,
+    },
+    {
+        "id": "term-7", "level": "glossary", "focus": "CHECKLIST", "tag": "Order Execution",
+        "title": "Term 07: Market Order, Limit Order & Stop-Loss (SL)",
+        "concept": "Definition: A Market Order buys/sells immediately at best available price. A Limit Order executes ONLY at your exact chosen price or better. A Stop-Loss triggers an exit if price falls to a downside threshold.",
+        "formula": "Buy Limit ≤ Target Price | Sell Stop-Loss triggers if Live Price ≤ SL Trigger.",
+        "example": "Example: Stock trades at ₹510, you set a Buy Limit at ₹495 to enter on a dip, and set an Alert or Stop-Loss review if thesis metrics break.",
+        "watchout": "Never place Market Orders right at 09:15 AM opening minutes on illiquid stocks—wide opening spreads can fill at shocking prices.",
+        "practiceLabel": "Set Price Watchlist Alerts", "practiceView": "alerts", "practicePreset": None,
+    },
+    {
+        "id": "term-8", "level": "glossary", "focus": "INDIA", "tag": "Price Context",
+        "title": "Term 08: 52-Week High, 52-Week Low & Volume",
+        "concept": "Definition: The highest and lowest share prices traded over the past 1 year (52 weeks), paired with Volume (total shares traded in a day/period confirming conviction).",
+        "formula": "Delivery % = (Shares Moved to Demat / Total Traded Shares) × 100.",
+        "example": "Example: When a strong fundamental stock hits a 52W High on 3x average volume after great Q3 results, institutional accumulation is often underway.",
+        "watchout": "Buying a stock just because it is 'near 52W Low' without checking falling profits or rising debt can trap you in a sinking ship.",
+        "practiceLabel": "Browse Screener Watchlist", "practiceView": "screener", "practicePreset": "All Companies",
+    },
+    {
+        "id": "term-9", "level": "glossary", "focus": "REDFLAG", "tag": "Risk Guardrails",
+        "title": "Term 09: Upper Circuit, Lower Circuit & ASM / GSM Lists",
+        "concept": "Definition: Exchanges enforce daily price bands (2%, 5%, 10%, or 20%) on non-F&O shares to curb panic or artificial spikes. SEBI/Exchanges place suspicious stocks under ASM/GSM surveillance.",
+        "formula": "Circuit Hit: Buyers only / zero sellers (Upper Circuit) OR Sellers only / zero buyers (Lower Circuit).",
+        "example": "Example: If a ₹100 stock has a 5% band, trading locks at ₹105 (Upper) or ₹95 (Lower)—during Lower Circuits, you cannot exit even if you place a sell order!",
+        "watchout": "Avoid chasing penny stocks locked in consecutive 5% Upper Circuits—operators often trap retail buyers when circuits reverse to Lower Circuits.",
+        "practiceLabel": "Check Pledge Risk Signals", "practiceView": "pledge", "practicePreset": None,
+    },
+    {
+        "id": "term-10", "level": "glossary", "focus": "FORMULA", "tag": "Share Structure",
+        "title": "Term 10: Face Value (Par Value) vs Market Price",
+        "concept": "Definition: Face Value is the nominal accounting value per share printed in a company's Memorandum (typically ₹10, ₹5, ₹2, or ₹1 in India). Market Price is what buyers pay today.",
+        "formula": "Paid-up Equity Capital = Total Shares × Face Value | Dividend % (e.g. 200%) is declared on Face Value!",
+        "example": "Example: If a stock has Face Value ₹2 and Live Price ₹1,000, a '200% dividend' means 200% × ₹2 = ₹4 per share (0.4% yield)—NOT ₹2,000!",
+        "watchout": "Beginners often mistake '500% dividend' for 5x return—always compute Dividend Yield = DPS / Live Market Price.",
+        "practiceLabel": "Track Dividend Declarations", "practiceView": "events", "practicePreset": None,
+    },
+    {
+        "id": "term-11", "level": "glossary", "focus": "FORMULA", "tag": "Shareholder Payouts",
+        "title": "Term 11: Dividend & Dividend Yield (%)",
+        "concept": "Definition: A Dividend is cash profit distributed directly to shareholders (Interim = mid-year; Final = post-AGM). Dividend Yield measures annual cash income per ₹100 invested.",
+        "formula": "Dividend Yield (%) = (Annual Dividend Per Share / Current Share Price) × 100.",
+        "example": "Example: Coal India paying ₹25/share annual dividend at a ₹400 share price gives a 6.25% Dividend Yield—competitive with bank FD post-tax returns plus growth potential.",
+        "watchout": "Ultra-high yields (>10%) can drop next year if driven by a one-off special dividend or falling cyclical commodity prices.",
+        "practiceLabel": "View Upcoming Dividend Actions", "practiceView": "events", "practicePreset": None,
+    },
+    {
+        "id": "term-12", "level": "glossary", "focus": "INDIA", "tag": "Corporate Action Dates",
+        "title": "Term 12: Ex-Date, Record Date & Book Closure",
+        "concept": "Definition: Record Date is when the company checks shareholder lists for Dividends/Splits/Bonus. Under India's T+1 cycle, Ex-Date is typically the same day or 1 day prior—shares bought ON or AFTER Ex-Date do NOT receive the benefit.",
+        "formula": "Eligibility Rule: Buy BEFORE the Ex-Date (on or before T−1) so shares settle into your Demat by Record Date.",
+        "example": "Example: If GAIL sets Ex-Date = 22-Dec-2026 for a ₹5 Interim Dividend, buying on 21-Dec qualifies; buying on 22-Dec trades 'Ex-Dividend' (price adjusts down by ~₹5).",
+        "watchout": "Use the 📅 Events tab to spot upcoming Ex-Dates well in advance.",
+        "practiceLabel": "Check Upcoming Ex-Dates", "practiceView": "events", "practicePreset": None,
+    },
+    {
+        "id": "term-13", "level": "glossary", "focus": "FORMULA", "tag": "Corporate Actions",
+        "title": "Term 13: Stock Split vs Bonus Shares",
+        "concept": "Definition: A Stock Split cuts Face Value to multiply shares (making price affordable). A Bonus Issue distributes free extra shares from accumulated Reserves without changing Face Value.",
+        "formula": "1:5 Split (FV ₹10 → ₹2): 1 share @ ₹2,500 → 5 shares @ ₹500 | 1:1 Bonus: 1 share @ ₹1,000 → 2 shares @ ₹500 (Total value unchanged).",
+        "example": "Example: Cutting a ₹20,000 share via a 1:5 Stock Split brings price near ₹4,000, improving retail participation and bid-ask liquidity.",
+        "watchout": "Neither Split nor Bonus prints free cash—long-term gains still depend entirely on growing EPS & ROCE.",
+        "practiceLabel": "See Live Splits & Bonus Filings", "practiceView": "events", "practicePreset": None,
+    },
+    {
+        "id": "term-14", "level": "glossary", "focus": "FORMULA", "tag": "Capital Return",
+        "title": "Term 14: Share Buyback & Rights Issue",
+        "concept": "Definition: In a Buyback, the company spends surplus cash to repurchase and cancel its own shares (boosting EPS for remaining holders). In a Rights Issue, existing owners are offered fresh shares at a discount to raise capital.",
+        "formula": "Buyback Impact: Lower Share Count → Higher EPS = PAT / Fewer Shares | Rights Ratio e.g. 1:5 @ Discounted Price.",
+        "example": "Example: When TCS or Infosys launches a Tender Buyback at a premium, it efficiently returns excess cash and lifts ROE.",
+        "watchout": "Repeated Rights Issues by a loss-making debt-heavy firm often signal cash starvation—be extra cautious.",
+        "practiceLabel": "Track Buybacks & Rights Tab", "practiceView": "events", "practicePreset": None,
+    },
+    {
+        "id": "term-15", "level": "glossary", "focus": "INDIA", "tag": "Shareholding Pattern",
+        "title": "Term 15: Promoter, FII & DII Shareholding",
+        "concept": "Definition: Promoters are founding families/parent entities running control; FIIs (Foreign Institutional Investors) are overseas global funds; DIIs (Domestic Institutional Investors) are Indian Mutual Funds, LIC, and Banks.",
+        "formula": "Total Equity (100%) = Promoter % + FII % + DII % + Public/Retail %.",
+        "example": "Example: If Promoter holds 52%, FII 22% (up +1.8% in 3M), DII 16% (up +1.2% in 3M), and Public 10%, strong institutional ownership is absorbing floating supply.",
+        "watchout": "Monitor quarterly FII/DII shifts in the 🏦 FII / DII tab—sudden promoter selling + rising retail % is often a distribution warning.",
+        "practiceLabel": "Inspect 3M/6M FII & DII Shifts", "practiceView": "fii", "practicePreset": None,
+    },
+    {
+        "id": "term-16", "level": "glossary", "focus": "REDFLAG", "tag": "Governance Risk",
+        "title": "Term 16: Promoter Pledging & Unpledging",
+        "concept": "Definition: Promoters sometimes mortgage ('pledge') their personal company shares with banks/NBFCs to raise loans. Unpledging ('revocation') releases those mortgaged shares once loans are repaid.",
+        "formula": "Pledged of Promoter % = (Pledged Shares / Total Promoter Shares) × 100.",
+        "example": "Example: If a promoter holds 60% equity and pledges half of it (50% of Promoter stake = 30% of company), a 35% stock crash can force lenders to dump pledged shares automatically.",
+        "watchout": "Check 🔒 Pledge & 🔓 Unpledge tabs: prefer 0%–5% pledge companies or monitor rapid unpledging turnarounds.",
+        "practiceLabel": "Inspect High Pledge Risks", "practiceView": "pledge", "practicePreset": None,
+    },
+    {
+        "id": "term-17", "level": "glossary", "focus": "FORMULA", "tag": "Valuation Metrics",
+        "title": "Term 17: EPS & P/E Ratio (Price-to-Earnings)",
+        "concept": "Definition: EPS (Earnings Per Share) is profit earned for each share over the trailing 12 months (TTM). P/E Ratio divides live Share Price by EPS to show how expensive the earnings stream is.",
+        "formula": "P/E = Share Price / EPS (TTM) | Earnings Yield = 1 / P/E = EPS / Price × 100.",
+        "example": "Example: Stock Price ₹1,200 with EPS ₹60 trades at 20x P/E (5.0% earnings yield). If EPS grows to ₹90 while P/E stays 20x, price compounds cleanly to ₹1,800.",
+        "watchout": "Never rely on P/E alone—compare against industry median P/E and expected profit growth (PEG).",
+        "practiceLabel": "Filter Deep Value P/E Stocks", "practiceView": "screener", "practicePreset": "Deep Value + FCF",
+    },
+    {
+        "id": "term-18", "level": "glossary", "focus": "FORMULA", "tag": "Quality Metrics",
+        "title": "Term 18: Book Value, P/B Ratio, ROE & ROCE",
+        "concept": "Definition: Book Value is Net Worth (Assets − Liabilities) belonging to shareholders; P/B = Price / Book Value. ROE measures profit on Equity; ROCE measures profit on Equity + Debt combined.",
+        "formula": "P/B = Price / Book Value | ROE = PAT / Equity | ROCE = EBIT / (Equity + Debt).",
+        "example": "Example: An Indian Bank with Book Value ₹300, ROE 17%, and clean loans trading at ₹600 (2.0x P/B) compounds steadily as Book Value grows.",
+        "watchout": "ROE ≥ 15% + ROCE ≥ 18% with Low Debt separates real compounders from leveraged illusions.",
+        "practiceLabel": "Screen Quality Compounders", "practiceView": "screener", "practicePreset": "Quality Compounders",
+    },
+    {
+        "id": "term-19", "level": "glossary", "focus": "INDIA", "tag": "Stock Types",
+        "title": "Term 19: Bluechip, Cyclical vs Defensive & Penny Stocks",
+        "concept": "Definition: Bluechips are resilient market leaders (TCS, HDFC Bank). Defensives (FMCG, Pharma) hold steady demand in recessions; Cyclicals (Metals, Auto, Cement) surge in booms and drop in slowdowns. Penny stocks are ultra-tiny low-price microcaps.",
+        "formula": "Risk Spectrum: Bluechip Defensives (Lower Volatility) → Midcap Compounders → Cyclicals → Speculative Penny Microcaps (Highest Risk).",
+        "example": "Example: Metals trade at deceptively low P/E (6x) right at cycle profit peaks and high P/E right at cycle bottoms—buy cyclicals cautiously during downturns, not peak margins!",
+        "watchout": "Beginners frequently over-allocate to '₹10 penny tips' and lose 80%—start your core portfolio in liquid Bluechips/Midcaps.",
+        "practiceLabel": "Browse Zero-Debt Leaders", "practiceView": "screener", "practicePreset": "Zero-Debt Cash Cows",
+    },
+    {
+        "id": "term-20", "level": "glossary", "focus": "INDIA", "tag": "Regulation & Strategy",
+        "title": "Term 20: SEBI, Mutual Funds / Index ETFs & Diversification",
+        "concept": "Definition: SEBI (Securities & Exchange Board of India) regulates exchanges, brokers, mutual funds, and listed disclosures. ETFs let you buy an entire index like Nifty 50 in 1 unit. Diversification spreads capital across sectors.",
+        "formula": "Ideal Retail Portfolio: Core Nifty 50 / Flexi-Cap + 12–20 Fundamentally Vetted Stocks across 5+ Sectors (Max 5%–8% per stock).",
+        "example": "Example: Combining 15 high-ROCE stocks across IT, Banking, Healthcare, FMCG, and Capital Goods ensures one sector slowdown cannot derail your wealth.",
+        "watchout": "Owning 50+ random stocks causes over-diversification; owning only 2–3 stocks creates dangerous concentration risk.",
+        "practiceLabel": "Verify Signals Across Sectors", "practiceView": "signals", "practicePreset": None,
+    },
+    # LEVEL 1: BEGINNER (6 Detailed Modules with Practical Real-Life Analogies)
+    {
+        "id": "beg-1", "level": "beginner", "focus": "INDIA", "tag": "Market Foundations",
+        "title": "1.1 Equity Ownership, NSE/BSE & Market Cap Tiers",
+        "concept": "Buying even 1 share makes you a fractional owner entitled to future profits, dividends, and net worth—not just a ticker price moving on a screen. In India, SEBI classifies companies into Large, Mid, and Small caps by total business size.",
+        "formula": "Market Cap = Share Price × Total Shares | Enterprise Value (EV) = Market Cap + Total Debt − Cash & Bank Balance.",
+        "realLife": "Imagine you and 19 neighbors pool ₹50,000 each (Total ₹10 Lakh) to start a popular neighborhood dairy & tiffin center. You own 5% of the business! Large Cap is like a national 1,000-store supermarket chain (DMart/Reliance); Mid Cap is a fast-growing 25-outlet regional chain; Small Cap is a single high-potential local outlet.",
+        "example": "SEBI Tiers: Large Cap (> ₹20,000 Cr · Top 100 stocks like TCS/HDFC Bank), Mid Cap (₹5,000–20,000 Cr · Ranks 101–250), Small Cap (< ₹5,000 Cr · Ranks 251+). Dual-listed firms trade on both NSE & BSE.",
+        "watchout": "Micro-caps (< ₹500 Cr) carry thin liquidity, wide bid-ask spreads, and 5% circuit locks where you can get trapped unable to exit.",
+        "practiceLabel": "Browse Screener by Cap Tier", "practiceView": "screener", "practicePreset": "All Companies",
+    },
+    {
+        "id": "beg-2", "level": "beginner", "focus": "FORMULA", "tag": "Financial Statements",
+        "title": "1.2 Income Statement (P&L): Revenue to Net Profit (PAT)",
+        "concept": "The Profit & Loss (P&L) statement tracks sales, raw material & staff costs, depreciation, interest, and taxes over a quarter (3M) or fiscal year (Apr–Mar) to arrive at true bottom-line shareholder earnings.",
+        "formula": "Revenue − Operating Costs = EBITDA | EBITDA − Depreciation = EBIT | EBIT − Interest − Tax = PAT (Net Profit)",
+        "realLife": "Take a neighborhood Udupi Restaurant: Monthly customer bills = Revenue (₹5,00,000). Subtract groceries, chef salaries, rent & electricity (₹4,00,000) → Operating Profit / EBITDA = ₹1,00,000 (20% OPM). Subtract kitchen equipment wear (Depreciation ₹15k), bank loan interest (₹10k), and tax (₹20k) → Take-home PAT = ₹55,000.",
+        "example": "Look for consistent YoY Revenue Growth ≥ 10–12% paired with PAT Growth ≥ Revenue Growth. Always inspect Consolidated statements (parent + subsidiaries) over Standalone.",
+        "watchout": "If the restaurant sells its old delivery van once for ₹80,000 ('Other Income'), monthly profit spikes artificially once—never value a stock on one-time Other Income!",
+        "practiceLabel": "Screen Profitable Growers", "practiceView": "screener", "practicePreset": "High Growth Leaders",
+    },
+    {
+        "id": "beg-3", "level": "beginner", "focus": "FORMULA", "tag": "Financial Statements",
+        "title": "1.3 Balance Sheet & Cash Flow Statement (Paper Profit vs Cash)",
+        "concept": "The P&L measures profit on paper; the Balance Sheet records what a business owns (Assets) vs owes (Debt/Payables) on 31 March; the Cash Flow statement proves whether customers actually paid cash into the bank.",
+        "formula": "Assets = Shareholders' Equity + Total Debt | Free Cash Flow (FCF) = Cash Flow from Operations (CFO) − Capex",
+        "realLife": "Your household Net Worth: Flat worth ₹60L + Fixed Deposit ₹5L minus Home Loan ₹25L = Equity ₹40L. Now imagine a wholesale saree shop shows ₹2,00,000 P&L profit in March because it billed ₹5L of sarees on credit—yet zero cash arrived in the bank ('Receivables jumped') while supplier bills were paid. Paper profit exists, bank cash fell (Negative CFO)!",
+        "example": "In Screener Deep Dive tables, prioritize Indian companies with rising Reserves, D/E ≤ 0.5, and cumulative CFO ≥ cumulative PAT over 5–10 years.",
+        "watchout": "Companies reporting 20% PAT growth every year while CFO stays zero/negative and Debt keeps rising are often cooking sales on fake credit.",
+        "practiceLabel": "Try Zero-Debt Cash Screener", "practiceView": "screener", "practicePreset": "Zero-Debt Cash Cows",
+    },
+    {
+        "id": "beg-4", "level": "beginner", "focus": "INDIA", "tag": "Shareholder Basics",
+        "title": "1.4 EPS, Book Value, Promoter Skin & Equity Dilution",
+        "concept": "Per-share numbers translate massive ₹ Crore company figures to a single share so you can compare earnings and net worth directly against the live market price, while tracking promoter commitment.",
+        "formula": "EPS (TTM) = Net Profit / Shares | Book Value/Share = Net Worth / Shares | Ownership Safety = Promoter % & Unpledged %",
+        "realLife": "You & 3 partners form a Medical Diagnostics Lab divided into 10,000 shares. Promoters keep 7,000 shares (70% skin in the game); public gets 3,000 shares. Annual PAT = ₹2,00,000 → EPS = ₹20/share. If the lab issues 10,000 extra cheap shares to insiders ('dilution'), your profit per share halves from ₹20 to ₹10 overnight!",
+        "example": "High Indian promoter skin (45%–75%) aligns owner wealth with minority investors. Watch quarterly Promoter Holding changes & verify pledging stays near 0%.",
+        "watchout": "If Promoter Holding drops sharply quarter after quarter OR >25% of promoter shares are pledged, investigate why owners are cashing out or borrowing against shares.",
+        "practiceLabel": "Check High Promoter Skin", "practiceView": "screener", "practicePreset": "High Promoter Skin",
+    },
+    {
+        "id": "beg-5", "level": "beginner", "focus": "FORMULA", "tag": "Compounding & Inflation",
+        "title": "1.5 Time Value of Money, Inflation & Power of Compounding",
+        "concept": "Money loses purchasing power each year due to inflation (~6% in India). Fundamental investing aims to compound capital significantly faster than inflation & FD rates (~7%) over 5–20+ years.",
+        "formula": "Future Value = Principal × (1 + CAGR)^Years | Rule of 72: Years to Double Money ≈ 72 / Annual Return %",
+        "realLife": "In 1995, a cutting chai cost ₹2 and a monthly family grocery basket cost ₹2,500; today that same chai is ₹15–₹20 and groceries cost ₹15,000+. Keeping ₹1,00,000 idle in a 3.5% savings account actually shrinks real purchasing power every year! At 15% CAGR (doubling every 4.8 years), ₹1 Lakh compounds to ~₹4.0L in 10 yrs, ~₹16.4L in 20 yrs, and ~₹66.2L in 30 yrs.",
+        "example": "In Indian equities, companies sustaining 18%+ ROCE and reinvesting profits naturally compound share prices in step with long-term EPS growth.",
+        "watchout": "Checking stock prices 10 times a day causes premature selling at +20% gains, killing the biggest multi-year compounding leg (years 8 to 20).",
+        "practiceLabel": "Explore Top Fundamental Signals", "practiceView": "signals", "practicePreset": None,
+    },
+    {
+        "id": "beg-6", "level": "beginner", "focus": "INDIA", "tag": "Taxes & Annual Reports",
+        "title": "1.6 How to Read an Annual Report + Indian Tax Rules (STCG/LTCG)",
+        "concept": "Every listed Indian company publishes an Annual Report before its AGM. Alongside financial ratios, smart investors know holding-period tax impact and which Annual Report sections reveal honest management.",
+        "formula": "India Equity Capital Gains: STCG (< 12 months) = 20% | LTCG (> 12 months) = 12.5% above ₹1.25 Lakh annual exemption.",
+        "realLife": "Just as you inspect building structure, property papers, and society audit before buying an apartment rather than judging only the paint color, read 3 core sections before holding a stock for years: (1) Management Discussion & Analysis (MD&A), (2) Independent Auditor's Report, and (3) Balance Sheet footnotes!",
+        "example": "Holding fundamentally sound compounders >12 months slashes tax drag vs frequent churn, while letting LTCG ₹1.25L yearly tax-free harvest compound.",
+        "watchout": "Warning signs in Auditor Reports: 'Qualified Opinion', 'Emphasis of Matter', sudden resignation of statutory auditor mid-year, or delayed financial filings.",
+        "practiceLabel": "Track Latest Corporate Filings", "practiceView": "events", "practicePreset": None,
+    },
+    # LEVEL 2: INTERMEDIATE (6 Detailed Modules with Practical Real-Life Analogies)
+    {
+        "id": "int-1", "level": "intermediate", "focus": "FORMULA", "tag": "Capital Efficiency",
+        "title": "2.1 ROE vs ROCE — Exposing Debt-Driven Returns",
+        "concept": "ROE measures return earned on Shareholders' Equity alone; ROCE measures return on Total Capital Employed (Equity + Debt). Comparing both exposes whether profits come from genuine business superiority or dangerous borrowing.",
+        "formula": "ROE = PAT / Equity | ROCE = EBIT / (Equity + Total Debt). Target: Non-financial Compounders ROCE ≥ 18%, ROE ≥ 15%.",
+        "realLife": "Two transport operators buy identical ₹10 Lakh trucks. Ramesh puts ₹10L own cash (Zero Debt) and earns ₹2.5L profit → ROE = 25%, ROCE = 25%. Suresh puts only ₹2L own cash + borrows ₹8L at 10% (₹80k EMI interest), earning ₹2.2L before interest → ₹1.4L PAT. Suresh boasts '70% ROE!' (₹1.4L/₹2L), yet his real business efficiency (ROCE = 22%) is LOWER and a 3-month freight slowdown lets bank EMIs crush him!",
+        "example": "FMCG, IT, and Specialty Leaders (TCS, Nestle, Pidilite) sustain >25% ROCE with minimal debt; high ROE (>20%) paired with low ROCE (<11%) warns of heavy debt leverage.",
+        "watchout": "Be wary of companies expanding Sales while ROCE keeps dropping every year—growth at below-cost-of-capital destroys shareholder value.",
+        "practiceLabel": "Filter ROCE ≥ 20% Compounders", "practiceView": "screener", "practicePreset": "Quality Compounders",
+    },
+    {
+        "id": "int-2", "level": "intermediate", "focus": "FORMULA", "tag": "Margins & Pricing Power",
+        "title": "2.2 OPM (EBITDA %), Net Margin & Operating Leverage",
+        "concept": "Operating Profit Margin (OPM) shows operating efficiency before financing & taxes. Operating Leverage occurs when fixed costs stay steady while sales climb, causing profits to grow exponentially faster than revenue.",
+        "formula": "OPM (%) = Operating Profit / Revenue × 100 | Operating Leverage = % Change in EBIT / % Change in Revenue",
+        "realLife": "Think of a Cinema Multiplex or Software Product: Screening a movie for 40 people or 200 people costs the exact same hall rent, AC, and projector electricity (Fixed Cost). Up to 80 seats, the hall barely breaks even; once fixed costs are covered, almost every extra ₹300 ticket drops straight to Operating Profit—tripling profit on a 40% jump in attendance!",
+        "example": "Compare OPM only within peers: Software/Pharma APIs typically run 20%–30% OPM; Supermarkets/Auto dealers run 5%–9% OPM (high volume compensates).",
+        "watchout": "Operating Leverage cuts BOTH ways! When fixed-cost factories suffer a 20% drop in orders, OPM collapses swiftly into losses.",
+        "practiceLabel": "Analyze High-Margin Leaders", "practiceView": "signals", "practicePreset": None,
+    },
+    {
+        "id": "int-3", "level": "intermediate", "focus": "REDFLAG", "tag": "Balance Sheet & Working Capital",
+        "title": "2.3 Debt-to-Equity, Interest Coverage & Cash Conversion Cycle",
+        "concept": "Debt safety requires checking Debt-to-Equity (stock of debt), Interest Coverage (ability to pay yearly interest), and Working Capital Days (how long cash sits locked in inventory and unpaid customer credit).",
+        "formula": "D/E = Debt / Equity (Target ≤ 0.5) | Interest Coverage = EBIT / Interest (Safe ≥ 3.0x) | CCC Days = Inventory + Receivable − Payable Days",
+        "realLife": "Suppose you manufacture cotton garments: Suppliers force you to pay for fabric in 15 days (Payables), cloth sits in factory & warehouse for 60 days (Inventory), and retail chains pay your invoice after 90 days (Receivables). Cash stays trapped for 135 days! The faster your factory grows, the MORE bank overdraft you need just to survive. Conversely, a dairy/FMCG brand collects cash daily (0 Receivable Days) while paying suppliers in 45 days—negative working capital funds growth FREE!",
+        "example": "Non-financial target: D/E ≤ 0.5, Interest Coverage ≥ 4x. Note: Banks & NBFCs borrow money as raw material so D/E does not apply to Financials.",
+        "watchout": "Rising Inventory Days + rising Receivable Days faster than Sales growth is the #1 early symptom of demand slowdown or dealer channel stuffing.",
+        "practiceLabel": "Filter Deep Value & Low Debt", "practiceView": "screener", "practicePreset": "Deep Value + FCF",
+    },
+    {
+        "id": "int-4", "level": "intermediate", "focus": "FORMULA", "tag": "Valuation Multiples",
+        "title": "2.4 P/E, P/B, EV/EBITDA, Earnings Yield & PEG Ratio",
+        "concept": "Valuation tells you whether a wonderful business is priced sensibly or already baking in 10 years of perfection. Combine Earnings Multiples (P/E), Growth-adjusted Multiples (PEG), and Debt-inclusive Multiples (EV/EBITDA).",
+        "formula": "P/E = Price / EPS | PEG = P/E ÷ Annual Profit Growth % (Target ≤ 1.0–1.2) | EV/EBITDA = (MCap + Debt − Cash) / EBITDA",
+        "realLife": "Suppose your friend offers to sell his thriving Medical Pharmacy earning ₹10 Lakh/year net profit. At ₹1.5 Crore (15x P/E), you recover your money in 15 years—or just ~7 years if profits grow 20% yearly (PEG = 15 ÷ 20 = 0.75, attractive!). If he demands ₹8 Crore (80x P/E), even an amazing pharmacy needs 80 years of flat earnings to repay your cost—any growth hiccup slashes valuation sharply!",
+        "example": "Compare live P/E vs 5Y Historical Median P/E. Use P/B primarily for Banks/NBFCs/Insurance; use EV/EBITDA for capital-heavy Cement, Steel, Telecom, and Hotels.",
+        "watchout": "Cheap P/E (< 8x) on peak cyclical earnings (steel/sugar/chemicals at top margin) quickly becomes 30x when commodity prices normalize downward!",
+        "practiceLabel": "Run Deep Value + FCF Screen", "practiceView": "screener", "practicePreset": "Deep Value + FCF",
+    },
+    {
+        "id": "int-5", "level": "intermediate", "focus": "FORMULA", "tag": "Capital Allocation",
+        "title": "2.5 Dividend Policy, Retained Earnings & Equity Dilution Check",
+        "concept": "Every ₹100 of annual PAT has 4 uses: reinvest into growth Capex, pay down Debt, distribute Dividends, or Buyback shares. Great managers reinvest only when incremental ROCE exceeds ~15–18%.",
+        "formula": "Retention Ratio = 1 − Dividend Payout % | Sustainable Growth Rate = ROE × Retention Ratio",
+        "realLife": "If your profitable bakery opens new outlets earning 30% annual return on invested capital, keeping 80% of profits inside the business compounds wealth wildly faster than paying it out as taxable dividends. Once all neighborhoods are saturated and new expansion earns only 7% (FD rate), the smart owner pays surplus profits back to you via Dividends or Buybacks!",
+        "example": "Check Equity Capital history in Screener Deep Dive: stable share count over 5–10 years + steady dividends/buybacks beats companies constantly issuing fresh QIP/preferential shares.",
+        "watchout": "Suspicious red flag: paying large dividends while simultaneously borrowing fresh high-interest debt to fund routine operations.",
+        "practiceLabel": "Check Long-Term Financials", "practiceView": "screener", "practicePreset": "Quality Compounders",
+    },
+    {
+        "id": "int-6", "level": "intermediate", "focus": "INDIA", "tag": "Peer & Cycle Analysis",
+        "title": "2.6 Apples-to-Apples Peer Comparison & Sector Cyclicality",
+        "concept": "No company exists in a vacuum—its margins, growth, and P/E are shaped by sector structure, commodity input prices, and economic tailwinds. Always compare companies directly against 3–5 same-sector peers.",
+        "formula": "Relative Strength Test: Compare Company's (Rev Growth, OPM %, ROCE %, D/E, P/E) vs Top 3 Same-Sector Competitors.",
+        "realLife": "Imagine an umbrella shop's sales jump 300% during July monsoon while a soft-drink stall slows down—neither owner suddenly became a genius or a failure overnight, the season shifted! Similarly, Cement, Steel, Shipping, and Hotels expand margins during housing/infra upcycles and contract during gluts. Comparing an airline's OPM directly to an IT firm makes zero sense; compare IndiGo vs SpiceJet!",
+        "example": "In our Screener, pick one Sector dropdown (e.g., Capital Goods or Healthcare) and sort by ROCE % or Signal Score to spot the genuine category champion.",
+        "watchout": "Extrapolating a 2-year boom in cyclical commodities (sugar, paper, shipping, metals) as permanent '25% growth forever' causes massive cyclical losses.",
+        "practiceLabel": "Filter Single-Sector Leaders", "practiceView": "screener", "practicePreset": "All Companies",
+    },
+    # LEVEL 3: ADVANCED (6 Detailed Modules with Practical Real-Life Forensics)
+    {
+        "id": "adv-1", "level": "advanced", "focus": "REDFLAG", "tag": "Cash Forensics",
+        "title": "3.1 Cash Conversion Forensics: CFO/EBITDA & Capex Reality",
+        "concept": "Profits can be smoothed via accounting estimates, depreciation periods, or aggressive billing; Operating Cash Flow is hard bank truth. Check cumulative 5Y CFO/EBITDA and whether Maintenance Capex eats away reported profits.",
+        "formula": "Cash Conversion = Cumulative 5Y CFO / Cumulative 5Y EBITDA (Target ≥ 70–75%) | FCF Yield = Free Cash Flow / Market Cap",
+        "realLife": "Suppose a highway contractor wins huge projects and reports ₹100 Cr P&L profit this year, yet clients withhold payment over disputes so Receivables swell by ₹160 Cr and bank CFO is -₹40 Cr! Worse, the contractor spends ₹70 Cr yearly just replacing worn excavators ('Maintenance Capex')—real cash left for owners is zero. Compare that to an FMCG or Exchange (CDSL/DMart) collecting cash upfront every day with CFO > 90% of EBITDA!",
+        "example": "Verify Cash Flow from Operations (CFO) vs Net Profit annually inside the Deep Dive drawer: persistent CFO << PAT for 3+ years demands extra skepticism.",
+        "watchout": "Capitalizing routine repair/salary costs as 'Intangible Assets / CWIP' hides real expenses off the P&L to fake higher profits—watch unexplained surges in Intangible Assets!",
+        "practiceLabel": "Explore Zero-Debt Cash Cows", "practiceView": "screener", "practicePreset": "Zero-Debt Cash Cows",
+    },
+    {
+        "id": "adv-2", "level": "advanced", "focus": "INDIA", "tag": "Competitive Advantage",
+        "title": "3.2 Economic Moats, Pricing Power & Reinvestment Runway",
+        "concept": "High profits attract fierce competition until returns drop to average—UNLESS an Economic Moat protects market share & pricing power, paired with a massive runway to reinvest profits at high ROCE.",
+        "formula": "Intrinsic Compounding Power ≈ Reinvestment Rate × Incremental ROCE (ROIC on new capital deployed)",
+        "realLife": "Contrast two businesses: (A) A generic roadside tea stall earns great 40% margins, so 5 new stalls open on the exact same corner next month, slashing prices and profits ('Zero Moat'). (B) A regulated Express Highway Toll Bridge or iconic household brand like Fevicol / Asian Paints dealer-tinting network acts like a Toll Booth—competitors cannot easily replicate 70,000+ dealer relationships, allowing steady price hikes during inflation!",
+        "example": "5 Indian Moats: Scale Cost Leadership (DMart), Network Effects (CDSL/NSE/Naukri), Switching Costs (TCS/Tally), Brand Distribution (ITC/Asian Paints), Patents/Licences (Defense/Railways/Ports).",
+        "watchout": "When market share falls for 4 consecutive quarters despite heavy ad discounts, the moat is eroding—don't mistake historical brand glory for present strength.",
+        "practiceLabel": "Inspect Top Ranked Buy Signals", "practiceView": "signals", "practicePreset": None,
+    },
+    {
+        "id": "adv-3", "level": "advanced", "focus": "REDFLAG", "tag": "Institutional & Pledge Flows",
+        "title": "3.3 FII / DII Accumulation & Promoter Pledge / Unpledge Dynamics",
+        "concept": "Quarterly institutional shareholding trends (3M/6M Δ) highlight where Mutual Funds & Foreign Funds allocate multi-year research, while Promoter Pledging vs Unpledging exposes hidden promoter liquidity stress.",
+        "formula": "Unpledged Promoter Stake = Promoter % × (1 − Pledged % / 100) | Total Institutional Flow = FII 3M Δ + DII 3M Δ",
+        "realLife": "Suppose a builder puts his personal gold & home deeds as bank collateral to fund outside land speculation ('Pledge'). If property dips temporarily, the lender panics and auctions his mortgaged shares on NSE/BSE at any price—crashing the share price even if the core company runs fine! Conversely, when promoters repay debt and release shares back ('Unpledge', tracked in 🔓 Unpledge) while Mutual Funds steadily buy (+2% DII Δ), institutional re-rating often follows.",
+        "example": "Combine 🏦 FII / DII (positive FII+DII 3M change) with 🔓 Unpledge (0% pledged, High Promoter Skin) for high-conviction governance filters.",
+        "watchout": "Avoid high pledging (> 25% of promoter holding) during volatile mid/small-cap corrections—forced lender invocation hits lower circuits rapidly.",
+        "practiceLabel": "Open FII / DII Accumulation Tab", "practiceView": "fii", "practicePreset": None,
+    },
+    {
+        "id": "adv-4", "level": "advanced", "focus": "INDIA", "tag": "Corporate Actions",
+        "title": "3.4 Splits, Bonus, Buybacks & Value-Unlocking Demergers",
+        "concept": "Major corporate events reshape equity value in different ways: Splits/Bonus increase liquidity neutrally; Tender Buybacks concentrate ownership accretively; Spin-off Demergers eliminate conglomerate discounts.",
+        "formula": "Demerger Value Unlock = Separate Valuation of Division A + Division B > Bundled Conglomerate Price",
+        "realLife": "Imagine owning a Hotel whose ground floor houses a fast-growing Specialty Bakery earning 35% margins, yet buyers value the whole building like a slow 8% hotel ('Conglomerate Discount'). Splitting the Bakery into its own independent listed company ('Demerger', like ITC Hotels / Jio Financial) gives you shares in BOTH companies so investors re-price the high-growth wing fairly!",
+        "example": "Check 📅 Events daily for Face Value Splits, 1:1 Bonus announcements, Tender Buybacks by cash-rich IT/PSU firms, and Q1–Q4 Result dates.",
+        "watchout": "Dilutive Preferential Warrants to unknown entities at cheap prices OR endless Debt-funded Acquisitions rarely benefit minority shareholders.",
+        "practiceLabel": "Track Live Corporate Events Tab", "practiceView": "events", "practicePreset": None,
+    },
+    {
+        "id": "adv-5", "level": "advanced", "focus": "REDFLAG", "tag": "Forensic Governance",
+        "title": "3.5 Forensic Red Flags: Related Party Transactions & Contingent Risk",
+        "concept": "Before trusting multi-year ratios, read the Footnotes on Related Party Transactions (RPTs), Contingent Liabilities (unrecognized legal/tax claims), Loans Given to Promoter Entities, and Key Managerial Personnel (KMP) churn.",
+        "formula": "Red Flag Ratio: (Related Party Loans + Unrelated Advances) / Net Worth — Keep near 0%!",
+        "realLife": "Suppose your profitable manufacturing company pays ₹25 Cr every year as 'brand royalty / office rent' to a private LLP owned 100% by the promoter's family, OR gives an interest-free ₹100 Cr loan to a struggling promoter real-estate venture while the listed company itself pays 11% bank interest! That is textbook minority shareholder tunneling.",
+        "example": "Check SEBI LODR filings in 📅 Events for sudden Independent Director/CFO resignations citing 'personal reasons' right before quarterly results.",
+        "watchout": "Contingent Liabilities (disputed tax/guarantees) exceeding 30%–40% of Net Worth can wipe out years of book equity if legal rulings go adverse.",
+        "practiceLabel": "Review Live Disclosure Filings", "practiceView": "events", "practicePreset": None,
+    },
+    {
+        "id": "adv-6", "level": "advanced", "focus": "CHECKLIST", "tag": "Turnarounds & Capex Cycles",
+        "title": "3.6 Spotting Authentic Fundamental Turnarounds (CWIP + De-Leveraging)",
+        "concept": "Turnarounds pay massive returns ONLY when operational cash improves structurally—never bet on hope alone. Look for Capital Work-in-Progress (CWIP) commissioning into new revenue alongside rapid Debt paydown.",
+        "formula": "De-Leveraging Signal: CWIP ↓ + Gross Block ↑ + Interest Expense ↓ + OPM Expansion (2–3 Consecutive Quarters).",
+        "realLife": "A hotel chain borrows ₹400 Cr to build 3 new resorts for 3 years. During construction, profits look terrible because Debt Interest hurts P&L while new rooms earn ₹0! The moment construction finishes (CWIP becomes operating rooms), occupancy ramps up, Depreciation slows growth, Operating Cash Flow pays down ₹100 Cr debt yearly, and PAT explodes—catching this shift on Q2/Q3 inflection unlocks major re-rating!",
+        "example": "Monitor quarterly Gross Block / CWIP disclosures and 3-quarter rising OPM + falling D/E before jumping into a 'recovery story'.",
+        "watchout": "9 out of 10 'cheap turnaround tips' never turn around—wait for hard proof of 2 consecutive quarters of margin expansion & falling debt!",
+        "practiceLabel": "Screen Momentum & Quality Signals", "practiceView": "signals", "practicePreset": None,
+    },
+    # LEVEL 4: PRO (4 Detailed Modules)
+    {
+        "id": "pro-1", "level": "pro", "focus": "CHECKLIST", "tag": "Intrinsic Valuation",
+        "title": "4.1 Discounted Cash Flow (DCF) & Reverse DCF Walkthrough",
+        "concept": "Intrinsic value equals the present value of all future Free Cash Flows a business can generate over its lifetime, discounted for risk and time.",
+        "formula": "EV = Σ [FCFF_t / (1 + WACC)^t] + Terminal Value / (1 + WACC)^n | Terminal Value = FCFF_n×(1+g) / (WACC − g)",
+        "example": "In India: WACC typically ranges 11%–13.5%, Terminal Growth 'g' capped at 4%–5% (below nominal GDP). Always demand a 25%–30% Margin of Safety below fair value.",
+        "watchout": "Instead of forcing exact 10Y forecasts, try 'Reverse DCF': solve what growth rate the current market price already bakes in—if >25% CAGR for 10 years, margin of safety is razor-thin!",
+        "practiceLabel": "Open Signals Valuation Pillars", "practiceView": "signals", "practicePreset": None,
+    },
+    {
+        "id": "pro-2", "level": "pro", "focus": "CHECKLIST", "tag": "Sector Playbooks",
+        "title": "4.2 Sector Frameworks: Banks/NBFCs vs Manufacturing vs IT/Pharma",
+        "concept": "No single ratio fits every sector. Professional analysts switch metric toolkits immediately depending on whether the business sells money, hours, software, or factory capacity.",
+        "formula": "Banks/NBFC: Price/Book + RoA (≥1.5%) + ROE (≥15%) + GNPA/NNPA + NIM | Manufacturing: EV/EBITDA + ROCE + Asset Turnover + Working Capital Days",
+        "example": "IT/Healthcare: Check FCF/PAT ≥ 80%, Dollar revenue growth, R&D spend, and USFDA/client concentration. Infra/Defence/Capex: Track Order Book-to-TTM Revenue (≥2.5x) & Execution pace.",
+        "watchout": "Never screen Banks using Debt-to-Equity or Free Cash Flow—deposits are a bank's funding engine, so P/B + RoA + Asset Quality dominate.",
+        "practiceLabel": "Compare Sector Valuations", "practiceView": "screener", "practicePreset": "All Companies",
+    },
+    {
+        "id": "pro-3", "level": "pro", "focus": "FORMULA", "tag": "Systematic Scoring",
+        "title": "4.3 Mastering This Dashboard's 5-Pillar Fundamental Engine",
+        "concept": "Our Buy/Sell Signal Engine systematically combines 5 orthogonal fundamental dimensions out of 100 points so no single flashy metric distorts investment conviction.",
+        "formula": "Total Score (100) = Efficiency (25%) + Growth (20%) + Margins & FCF (20%) + Balance & Pledge Safety (20%) + Valuation (15%)",
+        "example": "Switch Signal Styles in 🎯 Signals: Balanced (all-rounder), Quality (heavy Efficiency + Safety), Growth (Rev & PAT focus), and Value (heavy Valuation + FCF focus).",
+        "watchout": "A 'STRONG BUY' score (>=75) is a shortlist starting point—always open the Deep Dive drawer to read quarterly P&L trends and latest Corporate Events before acting.",
+        "practiceLabel": "Inspect Top 5-Pillar Signals", "practiceView": "signals", "practicePreset": None,
+    },
+    {
+        "id": "pro-4", "level": "pro", "focus": "CHECKLIST", "tag": "Portfolio Discipline",
+        "title": "4.4 Pre-Buy Green Flag Gate & Thesis-Break Sell Checklist",
+        "concept": "Consistent compounding comes equally from avoiding permanent capital loss before buying and knowing objectively when an investment thesis has broken after buying.",
+        "formula": "Position Sizing: Core High-Conviction 5%–8% max/stock | Diversify across 12–20 uncorrelated quality businesses",
+        "example": "Pre-Buy 7-Point Gate: (1) ROCE≥18%, (2) D/E≤0.5, (3) Positive 5Y CFO/FCF, (4) Zero/Low Pledge (<10%), (5) Rev/PAT growth ≥12%, (6) Clean governance, (7) Reasonable PEG/P/E.",
+        "watchout": "Trigger SELL Review if: ROCE structural collapse (<10%), Promoter pledge spike, persistent CFO-to-PAT divergence, regulatory fraud, or extreme bubble valuation (P/E > 2.5x historical median with slowing growth).",
+        "practiceLabel": "Set Price & Fundamental Alerts", "practiceView": "alerts", "practicePreset": None,
+    },
+]
+
+
+def _reset_learn_cb() -> None:
+    st.session_state["learn_search"] = ""
+    st.session_state["learn_focus"] = "ALL"
+    st.session_state["learn_hide_done"] = False
+
+
+def _clear_learn_progress_cb() -> None:
+    st.session_state["learn_done"] = []
+
+
+def _toggle_learn_done_cb(mod_id: str) -> None:
+    done = list(st.session_state.get("learn_done") or [])
+    if mod_id in done:
+        done = [x for x in done if x != mod_id]
+    else:
+        done.append(mod_id)
+    st.session_state["learn_done"] = done
+
+
+def _jump_to_practice_cb(target_view: str, preset_name: Optional[str] = None) -> None:
+    if target_view == "screener" and preset_name in PRESET_DEFAULTS:
+        _reset_screener_cb()
+        st.session_state["k_preset"] = preset_name
+        _apply_preset_cb()
+    st.session_state["nav_view_key"] = target_view
+
+
 def _init_widget_state() -> None:
     defaults = {
         "k_search": "",
@@ -735,10 +1269,14 @@ def _init_widget_state() -> None:
         "ev_date_preset": "All Available Dates",
         "ev_date_from": None,
         "ev_date_to": None,
+        "learn_search": "",
+        "learn_focus": "ALL",
+        "learn_hide_done": False,
         "a_thr_in": 0.0,
     }
     for k, v in defaults.items():
         st.session_state.setdefault(k, v)
+    st.session_state.setdefault("learn_done", [])
     for k in NUMERIC_KEYS + [
         "k_price_min", "k_price_max", "s_price_min", "s_price_max", "s_fii", "s_dii",
         "fii_chg3m_min", "fii_chg3m_max", "dii_chg3m_min", "dii_chg3m_max",
@@ -878,7 +1416,7 @@ def main() -> None:
     trig_cnt = sum(1 for a, ev in alert_evals if a.get("enabled", True) is not False and ev["triggered"])
 
     # Slim single-row top navigation & actions bar (zero bulky upper headers/filters)
-    nav_keys = ["screener", "signals", "fii", "pledge", "unpledge", "events", "news", "deepdive", "alerts"]
+    nav_keys = ["screener", "signals", "fii", "pledge", "unpledge", "events", "news", "learn", "deepdive", "alerts"]
     nav_labels = {
         "screener": "📊 Screener",
         "signals": f"🎯 Signals ({buy_cnt:,} B · {sell_cnt:,} S)",
@@ -887,6 +1425,7 @@ def main() -> None:
         "unpledge": "🔓 Unpledge",
         "events": "📅 Events",
         "news": "📰 News",
+        "learn": "📚 Study",
         "deepdive": "🔍 Deep Dive",
         "alerts": f"🔔 Alerts ({trig_cnt} Hit)" if trig_cnt else f"🔔 Alerts ({len(alerts)})",
     }
@@ -1209,6 +1748,25 @@ def main() -> None:
             if st.button("↻ Sync Live News", use_container_width=True):
                 fetch_market_news.clear()
                 st.rerun()
+
+        elif view == "learn":
+            lh1, lh2 = st.columns([2, 1])
+            lh1.markdown("**Fundamental Study Hub**")
+            lh2.button("↺ Reset", key="btn_reset_learn", on_click=_reset_learn_cb, use_container_width=True)
+            st.caption("History, Terminology & Beginner → Pro playbook")
+            learn_search = st.text_input("Search Topics / Ratios / Examples", key="learn_search", placeholder="ROCE, Ramesh, Sensex, Ex-Date, DCF...")
+            learn_focus = st.selectbox(
+                "Content Focus",
+                list(LEARN_FOCUS_LABELS.keys()),
+                key="learn_focus",
+                format_func=lambda k: LEARN_FOCUS_LABELS[k],
+            )
+            learn_hide_done = st.checkbox("Hide already studied modules", key="learn_hide_done")
+            st.markdown("**Practice Live in Dashboard**")
+            st.button("★ Quality Compounders (ROCE≥20)", use_container_width=True, on_click=_jump_to_practice_cb, args=("screener", "Quality Compounders"))
+            st.button("💎 Deep Value + FCF Screen", use_container_width=True, on_click=_jump_to_practice_cb, args=("screener", "Deep Value + FCF"))
+            st.button("🔓 Inspect 100% Unpledged Shares", use_container_width=True, on_click=_jump_to_practice_cb, args=("unpledge", None))
+            st.button("↺ Clear Studied Checkmarks", use_container_width=True, on_click=_clear_learn_progress_cb)
 
         elif view == "deepdive":
             st.markdown("**Company Selection**")
@@ -2369,6 +2927,114 @@ def main() -> None:
             )
         else:
             st.info("No NSE/BSE corporate events match your current sidebar filters. Click Reset in the left sidebar.")
+
+    # =========================================================================
+    # VIEW: FUNDAMENTAL STUDY MATERIAL (HISTORY, GLOSSARY, BEGINNER -> PRO)
+    # =========================================================================
+    elif view == "learn":
+        done_set = set(st.session_state.get("learn_done") or [])
+        q_learn = str(learn_search or "").strip().lower()
+        total_mods = len(LEARN_CURRICULUM)
+        done_cnt = len(done_set)
+        pct_done = int(round((done_cnt / total_mods) * 100)) if total_mods else 0
+
+        def _filter_track(lvl_key: str) -> List[Dict[str, Any]]:
+            out = []
+            for m in LEARN_CURRICULUM:
+                if m["level"] != lvl_key:
+                    continue
+                if learn_focus != "ALL" and m["focus"] != learn_focus:
+                    continue
+                if learn_hide_done and m["id"] in done_set:
+                    continue
+                if q_learn:
+                    hay = f"{m['title']} {m['tag']} {m['concept']} {m['formula']} {m.get('realLife', '')} {m['example']} {m['watchout']}".lower()
+                    if q_learn not in hay:
+                        continue
+                out.append(m)
+            return out
+
+        lvl_order = ["history", "glossary", "beginner", "intermediate", "advanced", "pro"]
+        lvl_tabs_text = {
+            "history": "🏛️ History & Indices",
+            "glossary": "📖 Basic Terminology",
+            "beginner": "🌱 1. Beginner",
+            "intermediate": "📈 2. Intermediate",
+            "advanced": "🏦 3. Advanced",
+            "pro": "🎯 4. Pro",
+        }
+        track_lists = {lv: _filter_track(lv) for lv in lvl_order}
+        total_matching = sum(len(v) for v in track_lists.values())
+
+        lk1, lk2, lk3, lk4 = st.columns(4)
+        lk1.metric("Total Curriculum", f"{total_mods}", "6 sections (History → Pro)")
+        lk2.metric("Matching Modules & Terms", f"{total_matching}", f"Across {sum(1 for v in track_lists.values() if v)} active sections")
+        lk3.metric("Study Progress", f"{done_cnt} / {total_mods}", f"{pct_done}% curriculum completed")
+        lk4.metric("Live Practice Universe", f"{len(df_raw):,}", "NSE & BSE companies ready to screen")
+
+        sub_tabs = st.tabs([f"{lvl_tabs_text[lv]} ({len(track_lists[lv])})" for lv in lvl_order])
+        for tab_obj, lv in zip(sub_tabs, lvl_order):
+            with tab_obj:
+                tmeta = LEARN_TRACK_META[lv]
+                st.markdown(f"#### {tmeta['bannerTitle']}")
+                st.caption(tmeta["bannerDesc"])
+                items = track_lists[lv]
+                if not items:
+                    st.info("No modules match your current search or filter in this section. Click Reset in the left sidebar.")
+                    continue
+                col_l, col_r = st.columns(2)
+                for idx, m in enumerate(items):
+                    target_col = col_l if idx % 2 == 0 else col_r
+                    is_done = m["id"] in done_set
+                    with target_col:
+                        life_block = ""
+                        if m.get("realLife"):
+                            life_esc = html.escape(m["realLife"])
+                            life_block = (
+                                "<div style='background:rgba(59,130,246,0.08);border:1px solid #25344d;border-left:3px solid #3b82f6;border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.45;margin-bottom:7px;'>"
+                                "<strong>🏡 Real-Life Practical Example:</strong> " + life_esc + "</div>"
+                            )
+                        lvl_lbl = html.escape(tmeta["label"])
+                        tag_esc = html.escape(m["tag"])
+                        tit_esc = html.escape(m["title"])
+                        con_esc = html.escape(m["concept"])
+                        frm_esc = html.escape(m["formula"])
+                        ex_esc = html.escape(m["example"])
+                        wch_esc = html.escape(m["watchout"])
+                        status_pill = "<span class='pill-buy'>✓ Studied</span>" if is_done else "<span style='font-size:11px;color:#8ea3c2;'>Module</span>"
+                        border_style = "border-left:3px solid #10b981;" if is_done else ""
+                        card_html = (
+                            f"<div class='sig-card-box' style='{border_style}'>"
+                            f"<div style='display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;'>"
+                            f"<div><span class='pill-hold'>{lvl_lbl}</span> "
+                            f"<span class='pill-hold' style='background:rgba(16,185,129,0.16);color:#34d399;'>{tag_esc}</span></div>"
+                            f"{status_pill}"
+                            f"</div>"
+                            f"<div style='font-size:14.5px;font-weight:800;color:#f8fafc;margin-bottom:6px;'>{tit_esc}</div>"
+                            f"<div style='font-size:12.5px;color:#cbd5e1;line-height:1.48;margin-bottom:8px;'>{con_esc}</div>"
+                            f"<div style='background:#182336;border:1px solid #25344d;border-left:3px solid #10b981;border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.45;margin-bottom:7px;'><strong>📐 Formula / Rule:</strong> {frm_esc}</div>"
+                            f"{life_block}"
+                            f"<div style='background:#182336;border:1px solid #25344d;border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.45;margin-bottom:7px;'><strong>🇮🇳 India Benchmark &amp; Example:</strong> {ex_esc}</div>"
+                            f"<div style='background:#182336;border:1px solid #25344d;border-left:3px solid #f59e0b;border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.45;'><strong>⚠️ Red Flag / Watchout:</strong> {wch_esc}</div>"
+                            f"</div>"
+                        )
+                        st.markdown(card_html, unsafe_allow_html=True)
+                        b1, b2 = st.columns(2)
+                        b1.button(
+                            "✓ Completed (Undo)" if is_done else "✓ Mark as Studied",
+                            key=f"learn_tgl_{m['id']}",
+                            type="secondary" if is_done else "primary",
+                            use_container_width=True,
+                            on_click=_toggle_learn_done_cb,
+                            args=(m["id"],),
+                        )
+                        b2.button(
+                            f"🔍 {m['practiceLabel']} →",
+                            key=f"learn_prc_{m['id']}",
+                            use_container_width=True,
+                            on_click=_jump_to_practice_cb,
+                            args=(m["practiceView"], m.get("practicePreset")),
+                        )
 
     # =========================================================================
     # VIEW 3: COMPANY DEEP DIVE
