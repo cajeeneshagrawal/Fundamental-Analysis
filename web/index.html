@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>India NSE &amp; BSE Equity Fundamentals Dashboard</title>
+  <link rel="stylesheet" href="styles.css?v=6" />
+</head>
+<body>
+  <div class="app-shell">
+    <div id="workspace-layout" class="workspace-layout">
+      <!-- Full-Height Left Sidebar (Brand + All Filters + Sync Info) -->
+      <aside id="filter-sidebar" class="panel filter-sidebar" aria-label="Filters">
+        <div class="sidebar-brand">
+          <div class="brand-logo sm">IN</div>
+          <div>
+            <div class="sidebar-brand-title">NSE &amp; BSE Screener</div>
+            <div class="muted" style="font-size:11px;">NSE · BSE · Tickertape · TradingView</div>
+          </div>
+        </div>
+
+        <!-- Screener Filters -->
+        <div id="sidebar-screener">
+          <div class="sidebar-head">
+            <div>
+              <h3>Screener Filters</h3>
+              <span id="active-filter-count" class="muted">All companies</span>
+            </div>
+            <button id="btn-reset" class="btn btn-ghost btn-sm">↺ Reset</button>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="field">
+              <label for="f-search">Search Company / Symbol / ISIN</label>
+              <input id="f-search" type="text" placeholder="RELIANCE, 500325, Steel..." />
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-label">Strategy Presets</div>
+            <div class="presets-col">
+              <button class="preset-chip active" data-preset="all">All Companies</button>
+              <button class="preset-chip" data-preset="quality">Quality Compounders</button>
+              <button class="preset-chip" data-preset="growth">High Growth Leaders</button>
+              <button class="preset-chip" data-preset="value">Deep Value + FCF</button>
+              <button class="preset-chip" data-preset="zerodebt">Zero-Debt Cash Cows</button>
+              <button class="preset-chip" data-preset="promoter">High Promoter Skin</button>
+              <button class="preset-chip preset-danger" data-preset="pledgeRisk">Promoter Pledge Monitor (&gt;5%)</button>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-label">Market Universe</div>
+            <div class="sidebar-stack">
+              <div class="field">
+                <label for="f-exchange">Exchange</label>
+                <select id="f-exchange">
+                  <option value="ALL">All (NSE &amp; BSE)</option>
+                  <option value="NSE_ALL">All NSE Listed</option>
+                  <option value="BSE_ALL">All BSE Listed</option>
+                  <option value="NSE & BSE">Dual Listed (NSE &amp; BSE)</option>
+                  <option value="NSE">NSE Exclusive</option>
+                  <option value="BSE">BSE Exclusive</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="f-sector">Sector</label>
+                <select id="f-sector">
+                  <option value="ALL">All Sectors</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="f-mcap">Market Cap Tier</label>
+                <select id="f-mcap">
+                  <option value="ALL">All Caps</option>
+                  <option value="LARGE">Large Cap (&gt; ₹20,000 Cr)</option>
+                  <option value="MID">Mid Cap (₹5,000 – ₹20,000 Cr)</option>
+                  <option value="SMALL">Small Cap (₹500 – ₹5,000 Cr)</option>
+                  <option value="MICRO">Micro Cap (&lt; ₹500 Cr)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="sidebar-group advanced-filters" id="advanced-filters">
+            <div class="sidebar-label">Live Price (₹)</div>
+            <div class="num-grid">
+              <div class="num-field"><label>Min Price (₹)</label><input id="f-price-min" type="number" step="any" placeholder="50" /></div>
+              <div class="num-field"><label>Max Price (₹)</label><input id="f-price-max" type="number" step="any" placeholder="1000" /></div>
+            </div>
+
+            <div class="sidebar-label" style="margin-top:12px;">Returns &amp; Growth</div>
+            <div class="num-grid">
+              <div class="num-field"><label>Min EPS (₹)</label><input id="f-eps-min" type="number" step="any" placeholder="10" /></div>
+              <div class="num-field"><label>Min OPM %</label><input id="f-opm-min" type="number" step="any" placeholder="15" /></div>
+              <div class="num-field"><label>Min Rev Gr %</label><input id="f-rev-min" type="number" step="any" placeholder="10" /></div>
+              <div class="num-field"><label>Min Profit Gr %</label><input id="f-pat-min" type="number" step="any" placeholder="15" /></div>
+              <div class="num-field"><label>Min ROE %</label><input id="f-roe-min" type="number" step="any" placeholder="15" /></div>
+              <div class="num-field"><label>Min ROCE %</label><input id="f-roce-min" type="number" step="any" placeholder="18" /></div>
+            </div>
+
+            <div class="sidebar-label" style="margin-top:12px;">Valuation, Cash &amp; Leverage</div>
+            <div class="num-grid">
+              <div class="num-field"><label>Min P/E</label><input id="f-pe-min" type="number" step="any" placeholder="5" /></div>
+              <div class="num-field"><label>Max P/E</label><input id="f-pe-max" type="number" step="any" placeholder="30" /></div>
+              <div class="num-field"><label>Max P/B</label><input id="f-pb-max" type="number" step="any" placeholder="5" /></div>
+              <div class="num-field"><label>Max Debt/Eq</label><input id="f-de-max" type="number" step="any" placeholder="0.5" /></div>
+              <div class="num-field"><label>Min FCF (Cr)</label><input id="f-fcf-min" type="number" step="any" placeholder="0" /></div>
+            </div>
+
+            <div class="sidebar-label" style="margin-top:12px;">Promoter Ownership</div>
+            <div class="num-grid">
+              <div class="num-field"><label>Min Promoter %</label><input id="f-prom-min" type="number" step="any" placeholder="50" /></div>
+              <div class="num-field"><label>Max Pledged %</label><input id="f-pledge-max" type="number" step="any" placeholder="0" /></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Buy / Sell Signals Filters -->
+        <div id="sidebar-signals" class="hidden">
+          <div class="sidebar-head">
+            <div>
+              <h3>Signal Filters</h3>
+              <span class="muted">5-pillar fundamental model</span>
+            </div>
+            <button id="btn-reset-signals" class="btn btn-ghost btn-sm">↺ Reset</button>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="field">
+              <label for="s-style">Scoring Strategy</label>
+              <select id="s-style">
+                <option value="balanced">Balanced GARP (Default)</option>
+                <option value="quality">Quality &amp; Low Debt</option>
+                <option value="value">Deep Value &amp; Cash Yield</option>
+                <option value="growth">High Growth Momentum</option>
+              </select>
+            </div>
+            <div id="sig-weights-summary" class="weights-box muted">
+              Eff 25% · Growth 20% · Margins 20% · Balance 20% · Val 15%
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-stack">
+              <div class="field">
+                <label for="s-search">Search Rated Stocks</label>
+                <input id="s-search" type="text" placeholder="TCS, BEL, JSWSTEEL..." />
+              </div>
+              <div class="field">
+                <label for="s-signal">Signal Action</label>
+                <select id="s-signal">
+                  <option value="ALL">All Rated Signals</option>
+                  <option value="BUY_ALL">All Buys (Strong Buy + Buy)</option>
+                  <option value="SELL_ALL">All Sells (Strong Sell + Reduce)</option>
+                  <option value="STRONG BUY">Strong Buy Only</option>
+                  <option value="BUY">Buy Only</option>
+                  <option value="HOLD">Hold / Watch Only</option>
+                  <option value="REDUCE">Reduce / Caution Only</option>
+                  <option value="STRONG SELL">Strong Sell / Avoid Only</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="s-exchange">Exchange</label>
+                <select id="s-exchange">
+                  <option value="ALL">All (NSE &amp; BSE)</option>
+                  <option value="NSE_ALL">All NSE Listed</option>
+                  <option value="BSE_ALL">All BSE Listed</option>
+                  <option value="NSE & BSE">Dual Listed (NSE &amp; BSE)</option>
+                  <option value="NSE">NSE Exclusive</option>
+                  <option value="BSE">BSE Exclusive</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="s-sector">Sector</label>
+                <select id="s-sector">
+                  <option value="ALL">All Sectors</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="s-mcap">Liquidity / Market Cap</label>
+                <select id="s-mcap">
+                  <option value="GT500" selected>MCap ≥ ₹500 Cr (Liquid)</option>
+                  <option value="GT100">MCap ≥ ₹100 Cr</option>
+                  <option value="LARGE">Large Cap (&gt; ₹20,000 Cr)</option>
+                  <option value="MID">Mid Cap (₹5,000 – ₹20,000 Cr)</option>
+                  <option value="SMALL">Small Cap (₹500 – ₹5,000 Cr)</option>
+                  <option value="ALL">All Caps (Include Microcap)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Live Price Range (₹)</label>
+                <div class="num-grid">
+                  <div class="num-field"><label>Min ₹</label><input id="s-price-min" type="number" step="any" placeholder="50" /></div>
+                  <div class="num-field"><label>Max ₹</label><input id="s-price-max" type="number" step="any" placeholder="2000" /></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <button id="btn-export-signals" class="btn btn-secondary" style="width:100%;justify-content:center;">
+              ⬇ Export Signals CSV
+            </button>
+          </div>
+        </div>
+
+        <!-- Compact Coverage & Schedule Info in Sidebar Footer -->
+        <div class="sidebar-meta">
+          <div class="sidebar-label" style="margin-bottom:6px;">Exchange Coverage &amp; Sync</div>
+          <div class="meta-row"><span>Total / Dual</span><strong><span id="meta-total">—</span> / <span id="meta-dual">—</span></strong></div>
+          <div class="meta-row"><span>NSE / BSE</span><strong><span id="meta-nse">—</span> / <span id="meta-bse">—</span></strong></div>
+          <div class="meta-row"><span>NSE BhavCopy</span><strong id="meta-nse-date">—</strong></div>
+          <div class="meta-row"><span>BSE BhavCopy</span><strong id="meta-bse-date">—</strong></div>
+          <div class="meta-row"><span>Updated</span><strong id="meta-updated">—</strong></div>
+          <div class="meta-row"><span>Live Prices</span><strong id="meta-live-prices">—</strong></div>
+          <div class="meta-row"><span>Auto-Sync</span><strong id="meta-premarket">08:30 IST</strong></div>
+        </div>
+      </aside>
+
+      <!-- Main Workspace -->
+      <main class="workspace-main">
+        <!-- Slim Single-Row Navigation & Actions Bar -->
+        <nav class="panel slim-topbar" aria-label="Dashboard Navigation">
+          <div class="tabs-left">
+            <button id="btn-toggle-sidebar" class="btn btn-secondary btn-sm" title="Show or hide left filter panel">
+              ☰ Filters
+            </button>
+            <button id="nav-tab-screener" class="main-tab active" data-view="screener">
+              📊 Market Screener
+            </button>
+            <button id="nav-tab-signals" class="main-tab" data-view="signals">
+              🎯 Buy / Sell Signals
+              <span id="nav-buy-badge" class="tab-badge badge-buy">— Buy</span>
+              <span id="nav-sell-badge" class="tab-badge badge-sell">— Sell</span>
+            </button>
+          </div>
+          <div class="header-actions">
+            <div id="sync-status" class="sync-pill">Loading…</div>
+            <button id="btn-live-prices" class="btn btn-secondary btn-sm" title="Fast-sync live NSE &amp; BSE intraday prices (~1.5s) while keeping fundamentals">
+              ⚡ Live Prices
+            </button>
+            <button id="btn-refresh" class="btn btn-primary btn-sm" title="Re-extract live data from NSE, BSE, Tickertape & TradingView">
+              ↻ Refresh
+            </button>
+            <button id="btn-export-filtered" class="btn btn-secondary btn-sm" title="Download currently filtered rows as CSV">
+              ⬇ Filtered CSV
+            </button>
+            <a href="/api/export.csv" class="btn btn-secondary btn-sm" title="Download full master CSV">
+              ⬇ Full CSV
+            </a>
+            <button id="btn-theme" class="btn btn-ghost btn-sm" title="Toggle Dark/Light theme">◐</button>
+          </div>
+        </nav>
+
+        <!-- Bootstrap banner when data is not extracted yet -->
+        <section id="empty-banner" class="banner hidden">
+          <div class="banner-content">
+            <h2>No extracted company dataset found yet</h2>
+            <p>Click below to connect to NSE Archives, BSE India BhavCopy, Tickertape, and TradingView and extract all listed companies.</p>
+          </div>
+          <button id="btn-bootstrap" class="btn btn-primary">⚡ Extract Now</button>
+        </section>
+
+        <div id="view-screener">
+        <!-- KPI Strip -->
+        <section class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-title">Screened Companies</div>
+            <div class="kpi-value" id="kpi-count">—</div>
+            <div class="kpi-sub" id="kpi-ex-split">Matching active filters</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-title">Median ROE / ROCE</div>
+            <div class="kpi-value" id="kpi-roe-roce">—</div>
+            <div class="kpi-sub">Capital efficiency (screened)</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-title">Median P/E &amp; P/B</div>
+            <div class="kpi-value" id="kpi-pe-pb">—</div>
+            <div class="kpi-sub">Positive-earnings valuations</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-title">Positive FCF / Low Debt</div>
+            <div class="kpi-value" id="kpi-fcf-de">—</div>
+            <div class="kpi-sub">FCF &gt; 0 &amp; Debt/Equity &lt; 0.5</div>
+          </div>
+          <div class="kpi-card kpi-warn">
+            <div class="kpi-title">Promoter Pledge Risk</div>
+            <div class="kpi-value" id="kpi-pledge">—</div>
+            <div class="kpi-sub">Companies with &gt;10% promoter pledge</div>
+          </div>
+        </section>
+
+    <!-- Visual Charts Grid -->
+    <section class="charts-grid">
+      <div class="panel chart-card">
+        <div class="chart-header">
+          <h3>Top Sectors by Screened Count &amp; Median ROCE</h3>
+          <span class="chart-hint">Click a bar to filter by sector</span>
+        </div>
+        <div id="chart-sectors" class="chart-body"></div>
+      </div>
+      <div class="panel chart-card">
+        <div class="chart-header">
+          <h3>Valuation vs Capital Efficiency (P/E vs ROCE %)</h3>
+          <span class="chart-hint">Top 150 screened · Click dot to inspect</span>
+        </div>
+        <div id="chart-scatter" class="chart-body"></div>
+      </div>
+      <div class="panel chart-card">
+        <div class="chart-header">
+          <h3>Leverage &amp; Promoter Pledge Risk Distribution</h3>
+          <span class="chart-hint">Across screened universe</span>
+        </div>
+        <div id="chart-risk" class="chart-body"></div>
+      </div>
+      <div class="panel chart-card">
+        <div class="chart-header">
+          <h3>Top Screened Leaders (ROCE % vs ROE %)</h3>
+          <span class="chart-hint">Click any leader to open financials</span>
+        </div>
+        <div id="chart-leaders" class="chart-body"></div>
+      </div>
+    </section>
+
+    <!-- Master Screener Table -->
+    <section class="panel table-panel">
+      <div class="table-toolbar">
+        <div>
+          <h3 id="table-title">Listed Companies Screener</h3>
+          <span id="table-range-info" class="table-sub">Showing 0 companies</span>
+        </div>
+        <div class="pagination-controls">
+          <label class="page-size-label">
+            Rows:
+            <select id="page-size">
+              <option value="50" selected>50</option>
+              <option value="100">100</option>
+              <option value="250">250</option>
+            </select>
+          </label>
+          <button id="btn-prev-page" class="btn btn-secondary btn-sm">‹ Prev</button>
+          <span id="page-indicator" class="page-indicator">Page 1 / 1</span>
+          <button id="btn-next-page" class="btn btn-secondary btn-sm">Next ›</button>
+        </div>
+      </div>
+
+      <div class="table-scroll">
+        <table id="companies-table">
+          <thead>
+            <tr>
+              <th data-sort="primarySymbol" class="sticky-col">Company</th>
+              <th data-sort="exchange">Exch</th>
+              <th data-sort="sector">Sector</th>
+              <th data-sort="price" class="num">Price (₹)</th>
+              <th data-sort="changePct" class="num">1D %</th>
+              <th data-sort="marketCapCr" class="num sorted-desc">MCap (Cr)</th>
+              <th data-sort="eps" class="num">EPS (₹)</th>
+              <th data-sort="revenueGrowth1Y" class="num">Rev Gr %</th>
+              <th data-sort="netProfitGrowth1Y" class="num">Profit Gr %</th>
+              <th data-sort="roe" class="num">ROE %</th>
+              <th data-sort="roce" class="num">ROCE %</th>
+              <th data-sort="debtToEquity" class="num">D/E</th>
+              <th data-sort="opmEbitdaPct" class="num">OPM %</th>
+              <th data-sort="peRatio" class="num">P/E</th>
+              <th data-sort="pbRatio" class="num">P/B</th>
+              <th data-sort="freeCashFlowCr" class="num">FCF (Cr)</th>
+              <th data-sort="promoterHoldingPct" class="num">Prom %</th>
+              <th data-sort="promoterPledgedOfHoldingPct" class="num">Pledged %</th>
+            </tr>
+          </thead>
+          <tbody id="table-body"></tbody>
+        </table>
+      </div>
+    </section>
+    </div>
+
+    <!-- Buy / Sell Fundamental Signals View -->
+    <div id="view-signals" class="hidden">
+      <section class="panel signal-banner">
+        <div>
+          <h3>Rules-Based Fundamental Buy / Sell Scoring Engine (0–100)</h3>
+          <p class="muted">
+            Scores every NSE &amp; BSE company across 5 weighted pillars using all 12 fundamentals:
+            <strong>Capital Efficiency</strong> (ROCE, ROE), <strong>Growth</strong> (Revenue &amp; Net Profit YoY),
+            <strong>Margins &amp; Cash Flow</strong> (OPM, FCF, EPS), <strong>Balance Sheet &amp; Governance</strong> (Debt/Equity, Promoter Holding &amp; Pledging),
+            and <strong>Valuation</strong> (P/E, P/B). <em>For quantitative research &amp; education only — not financial advice.</em>
+          </p>
+        </div>
+      </section>
+
+      <section class="kpi-grid signal-kpis">
+        <div class="kpi-card sig-card sig-strong-buy" data-sig="STRONG BUY">
+          <div class="kpi-title">Strong Buy (≥75)</div>
+          <div class="kpi-value" id="sig-cnt-strong-buy">—</div>
+          <div class="kpi-sub">High ROCE/ROE, FCF+, low debt &amp; pledge</div>
+        </div>
+        <div class="kpi-card sig-card sig-buy" data-sig="BUY">
+          <div class="kpi-title">Buy / Accumulate (60–74)</div>
+          <div class="kpi-value" id="sig-cnt-buy">—</div>
+          <div class="kpi-sub">Healthy fundamentals &amp; fair valuation</div>
+        </div>
+        <div class="kpi-card sig-card sig-hold" data-sig="HOLD">
+          <div class="kpi-title">Hold / Watch (42–59)</div>
+          <div class="kpi-value" id="sig-cnt-hold">—</div>
+          <div class="kpi-sub">Mixed growth, margin, or valuation</div>
+        </div>
+        <div class="kpi-card sig-card sig-reduce" data-sig="REDUCE">
+          <div class="kpi-title">Reduce / Caution (28–41)</div>
+          <div class="kpi-value" id="sig-cnt-reduce">—</div>
+          <div class="kpi-sub">Weak returns, stretched P/E, or pledge risk</div>
+        </div>
+        <div class="kpi-card sig-card sig-strong-sell" data-sig="STRONG SELL">
+          <div class="kpi-title">Strong Sell / Avoid (&lt;28)</div>
+          <div class="kpi-value" id="sig-cnt-strong-sell">—</div>
+          <div class="kpi-sub">Losses, high debt/pledge, or negative FCF</div>
+        </div>
+      </section>
+
+      <section class="conviction-grid">
+        <div class="panel">
+          <div class="chart-header">
+            <h3>🟢 Top Fundamental Buy Candidates</h3>
+            <span class="chart-hint">Highest scoring · Click to inspect</span>
+          </div>
+          <div id="top-buys-list" class="conviction-list"></div>
+        </div>
+        <div class="panel">
+          <div class="chart-header">
+            <h3>🔴 Top Fundamental Sell / Avoid Flags</h3>
+            <span class="chart-hint">Weakest fundamentals / high risk · Click to inspect</span>
+          </div>
+          <div id="top-sells-list" class="conviction-list"></div>
+        </div>
+      </section>
+
+      <section class="panel table-panel">
+        <div class="table-toolbar">
+          <div>
+            <h3>Fundamental Buy / Sell Recommendations</h3>
+            <span id="sig-range-info" class="table-sub">Showing 0 rated companies</span>
+          </div>
+          <div class="pagination-controls">
+            <label class="page-size-label">
+              Rows:
+              <select id="sig-page-size">
+                <option value="50" selected>50</option>
+                <option value="100">100</option>
+                <option value="250">250</option>
+              </select>
+            </label>
+            <button id="btn-sig-prev" class="btn btn-secondary btn-sm">‹ Prev</button>
+            <span id="sig-page-indicator" class="page-indicator">Page 1 / 1</span>
+            <button id="btn-sig-next" class="btn btn-secondary btn-sm">Next ›</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table id="signals-table">
+            <thead>
+              <tr>
+                <th data-sig-sort="primarySymbol" class="sticky-col">Company</th>
+                <th data-sig-sort="signalRank">Signal</th>
+                <th data-sig-sort="signalScore" class="num sorted-desc">Score / 100</th>
+                <th data-sig-sort="exchange">Exch</th>
+                <th data-sig-sort="marketCapCr" class="num">MCap (Cr)</th>
+                <th data-sig-sort="price" class="num">Price (₹)</th>
+                <th data-sig-sort="peRatio" class="num">P/E</th>
+                <th data-sig-sort="pbRatio" class="num">P/B</th>
+                <th data-sig-sort="roce" class="num">ROCE %</th>
+                <th data-sig-sort="roe" class="num">ROE %</th>
+                <th data-sig-sort="revenueGrowth1Y" class="num">Rev Gr %</th>
+                <th data-sig-sort="netProfitGrowth1Y" class="num">Profit Gr %</th>
+                <th data-sig-sort="opmEbitdaPct" class="num">OPM %</th>
+                <th data-sig-sort="debtToEquity" class="num">D/E</th>
+                <th data-sig-sort="freeCashFlowCr" class="num">FCF (Cr)</th>
+                <th data-sig-sort="promoterPledgedOfHoldingPct" class="num">Pledged %</th>
+                <th>Key Fundamental Drivers &amp; Risk Flags</th>
+              </tr>
+            </thead>
+          <tbody id="signals-table-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Slide-Over Company Detail Drawer -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="detail-drawer" class="drawer hidden" aria-label="Company Deep Dive">
+    <div class="drawer-head">
+      <div>
+        <div class="drawer-badges" id="drawer-badges"></div>
+        <h2 id="drawer-title">Company Name</h2>
+        <div class="drawer-sub" id="drawer-sub">Symbol · ISIN · Sector</div>
+      </div>
+      <button id="btn-close-drawer" class="btn btn-ghost">✕ Close</button>
+    </div>
+
+    <div class="drawer-body">
+      <!-- Price + 12-Metric Snapshot -->
+      <div class="drawer-price-row">
+        <div>
+          <span class="price-big" id="drawer-price">₹0.00</span>
+          <span class="change-pill" id="drawer-change">0.00%</span>
+        </div>
+        <div class="drawer-links" id="drawer-links"></div>
+      </div>
+
+      <div id="drawer-signal-box" class="drawer-signal-box"></div>
+
+      <div class="scorecard-grid" id="drawer-scorecard"></div>
+
+      <!-- 1Y Yahoo Finance Price Chart -->
+      <div class="drawer-section">
+        <div class="section-head">
+          <h4>1-Year Price Trajectory</h4>
+          <span id="drawer-chart-src" class="muted">Loading Yahoo Finance…</span>
+        </div>
+        <div id="drawer-price-chart" class="price-chart-box">Loading chart…</div>
+      </div>
+
+      <!-- Shareholding & Promoter Pledge Multi-Quarter Trend -->
+      <div class="drawer-section">
+        <div class="section-head">
+          <h4>Shareholding Pattern &amp; Promoter Pledging History</h4>
+          <span class="muted">Promoter, Pledged %, FII, DII, Retail</span>
+        </div>
+        <div id="drawer-holdings">Loading shareholding history…</div>
+      </div>
+
+      <!-- Screener.in Compounded Growth & Financial Statements -->
+      <div class="drawer-section">
+        <div class="section-head">
+          <h4>Multi-Year Compounded Growth &amp; Financial Statements (Screener.in)</h4>
+          <span id="drawer-screener-status" class="muted">Fetching live filings…</span>
+        </div>
+        <div id="drawer-growth-boxes" class="growth-boxes"></div>
+        <div class="stmt-tabs">
+          <button class="stmt-tab active" data-tab="profitLoss">Annual P&amp;L</button>
+          <button class="stmt-tab" data-tab="quarters">Quarterly Results</button>
+          <button class="stmt-tab" data-tab="cashFlows">Cash Flows</button>
+        </div>
+        <div id="drawer-stmt-table" class="stmt-table-wrap">Loading financial tables…</div>
+      </div>
+
+      <div class="drawer-section">
+        <h4>Business Summary</h4>
+        <p id="drawer-desc" class="desc-text">—</p>
+      </div>
+    </div>
+  </aside>
+
+  <script src="app.js?v=6"></script>
+</body>
+</html>

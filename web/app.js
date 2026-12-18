@@ -1,0 +1,1411 @@
+(() => {
+  "use strict";
+
+  const state = {
+    all: [],
+    filtered: [],
+    metadata: null,
+    sortKey: "marketCapCr",
+    sortDir: "desc",
+    page: 1,
+    pageSize: 50,
+    activePreset: "all",
+    activeView: "screener",
+    sigStyle: "balanced",
+    signalsAll: [],
+    signalsFiltered: [],
+    sigSortKey: "signalScore",
+    sigSortDir: "desc",
+    sigPage: 1,
+    sigPageSize: 50,
+    activeCompany: null,
+    activeDetail: null,
+    activeStmtTab: "profitLoss"
+  };
+
+  const STYLE_WEIGHTS = {
+    balanced: { eff: 25, growth: 20, margin: 20, balance: 20, val: 15 },
+    quality:  { eff: 34, growth: 14, margin: 20, balance: 24, val: 8 },
+    value:    { eff: 20, growth: 12, margin: 20, balance: 18, val: 30 },
+    growth:   { eff: 20, growth: 36, margin: 20, balance: 14, val: 10 }
+  };
+
+  const SIGNAL_RANK = { "STRONG BUY": 5, "BUY": 4, "HOLD": 3, "REDUCE": 2, "STRONG SELL": 1 };
+
+  const $ = (id) => document.getElementById(id);
+
+  const PRESETS = {
+    all: () => ({}),
+    quality: () => ({ roeMin: 18, roceMin: 20, deMax: 0.5, fcfMin: 0, pledgeMax: 0 }),
+    growth: () => ({ revMin: 15, patMin: 20, opmMin: 15 }),
+    value: () => ({ peMin: 1, peMax: 18, pbMax: 2.5, fcfMin: 0, roeMin: 12 }),
+    zerodebt: () => ({ deMax: 0.1, fcfMin: 100, roceMin: 15 }),
+    promoter: () => ({ promMin: 60, pledgeMax: 0 }),
+    pledgeRisk: () => ({ pledgeMin: 5, sortKey: "promoterPledgedOfHoldingPct", sortDir: "desc" })
+  };
+
+  function escapeHtml(s) {
+    if (s == null) return "";
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtNum(v, decimals = 2) {
+    if (v == null || Number.isNaN(Number(v))) return "—";
+    return Number(v).toLocaleString("en-IN", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals
+    });
+  }
+
+  function fmtInt(v) {
+    if (v == null || Number.isNaN(Number(v))) return "—";
+    return Math.round(Number(v)).toLocaleString("en-IN");
+  }
+
+  function fmtCr(v) {
+    if (v == null || Number.isNaN(Number(v))) return "—";
+    const n = Number(v);
+    if (Math.abs(n) >= 100000) return "₹" + (n / 100000).toFixed(2) + "L Cr";
+    return "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 1 }) + " Cr";
+  }
+
+  function fmtPct(v) {
+    if (v == null || Number.isNaN(Number(v))) return "—";
+    return Number(v).toFixed(2) + "%";
+  }
+
+  function median(arr) {
+    const nums = arr.filter((x) => x != null && Number.isFinite(Number(x))).map(Number).sort((a, b) => a - b);
+    if (!nums.length) return null;
+    const mid = Math.floor(nums.length / 2);
+    return nums.length % 2 !== 0 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+  }
+
+  function colorClass(v, zeroNeutral = true) {
+    if (v == null) return "";
+    if (v > 0) return "pos";
+    if (v < 0) return "neg";
+    return zeroNeutral ? "" : "pos";
+  }
+
+  function exchangeBadge(ex) {
+    if (ex === "NSE & BSE") return '<span class="badge badge-dual">NSE &amp; BSE</span>';
+    if (ex === "NSE") return '<span class="badge badge-nse">NSE</span>';
+    return '<span class="badge badge-bse">BSE</span>';
+  }
+
+  function readNumericInput(id) {
+    const el = $(id);
+    if (!el || el.value.trim() === "") return null;
+    const n = Number(el.value);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function populateSectorDropdown() {
+    const sectors = new Set();
+    for (const c of state.all) {
+      if (c.sector) sectors.add(c.sector);
+    }
+    const sorted = [...sectors].sort();
+    ["f-sector", "s-sector"].forEach((id) => {
+      const sel = $(id);
+      if (!sel) return;
+      const current = sel.value;
+      sel.innerHTML = '<option value="ALL">All Sectors</option>';
+      sorted.forEach((sec) => {
+        const opt = document.createElement("option");
+        opt.value = sec;
+        opt.textContent = sec;
+        sel.appendChild(opt);
+      });
+      if (sorted.includes(current)) sel.value = current;
+    });
+  }
+
+  function scoreBand(val, bands) {
+    for (const [minVal, pts] of bands) {
+      if (val >= minVal) return pts;
+    }
+    return bands[bands.length - 1][1];
+  }
+
+  function scoreCompany(c, style = "balanced") {
+    const w = STYLE_WEIGHTS[style] || STYLE_WEIGHTS.balanced;
+    const isFin = c.sector === "Financials";
+    const pos = [];
+    const neg = [];
+
+    // Count core metrics available
+    const coreMetrics = [c.eps, c.revenueGrowth1Y, c.netProfitGrowth1Y, c.roe, c.roce, c.debtToEquity, c.opmEbitdaPct, c.peRatio, c.pbRatio, c.freeCashFlowCr, c.promoterHoldingPct];
+    const availCount = coreMetrics.filter((x) => x != null).length;
+    if (availCount < 5) {
+      c.signalScore = null;
+      c.signalLabel = null;
+      c.signalRank = 0;
+      c.signalPillars = null;
+      c.signalDrivers = [];
+      return;
+    }
+
+    // 1. Capital Efficiency (0..1)
+    let effSum = 0, effW = 0;
+    if (c.roce != null && !isFin) {
+      const s = scoreBand(c.roce, [[25, 1.0], [18, 0.82], [12, 0.58], [6, 0.35], [0, 0.15], [-Infinity, 0.0]]);
+      effSum += s * 0.55; effW += 0.55;
+      if (c.roce >= 22) pos.push(`High ROCE ${c.roce.toFixed(1)}%`);
+      else if (c.roce < 5) neg.push(`Weak ROCE ${c.roce.toFixed(1)}%`);
+    }
+    if (c.roe != null) {
+      const s = scoreBand(c.roe, [[22, 1.0], [15, 0.8], [10, 0.55], [5, 0.3], [0, 0.15], [-Infinity, 0.0]]);
+      const wt = isFin ? 1.0 : 0.45;
+      effSum += s * wt; effW += wt;
+      if (c.roe >= 18) pos.push(`Strong ROE ${c.roe.toFixed(1)}%`);
+      else if (c.roe < 4) neg.push(`Low ROE ${c.roe.toFixed(1)}%`);
+    }
+    const effRatio = effW > 0 ? effSum / effW : 0.45;
+
+    // 2. Growth Momentum (0..1)
+    let grSum = 0, grW = 0;
+    if (c.revenueGrowth1Y != null) {
+      const s = scoreBand(c.revenueGrowth1Y, [[25, 1.0], [15, 0.82], [8, 0.6], [0, 0.38], [-10, 0.15], [-Infinity, 0.0]]);
+      grSum += s * 0.5; grW += 0.5;
+      if (c.revenueGrowth1Y >= 15) pos.push(`Rev +${c.revenueGrowth1Y.toFixed(1)}%`);
+      else if (c.revenueGrowth1Y < -5) neg.push(`Rev ${c.revenueGrowth1Y.toFixed(1)}%`);
+    }
+    if (c.netProfitGrowth1Y != null) {
+      const s = scoreBand(c.netProfitGrowth1Y, [[30, 1.0], [15, 0.82], [5, 0.58], [0, 0.38], [-15, 0.15], [-Infinity, 0.0]]);
+      grSum += s * 0.5; grW += 0.5;
+      if (c.netProfitGrowth1Y >= 20) pos.push(`Profit +${c.netProfitGrowth1Y.toFixed(1)}%`);
+      else if (c.netProfitGrowth1Y < -15) neg.push(`Profit ${c.netProfitGrowth1Y.toFixed(1)}%`);
+    }
+    const grRatio = grW > 0 ? grSum / grW : 0.45;
+
+    // 3. Margins & Cash Flow (0..1)
+    let mcSum = 0, mcW = 0;
+    if (c.opmEbitdaPct != null) {
+      const s = scoreBand(c.opmEbitdaPct, [[25, 1.0], [16, 0.8], [10, 0.58], [5, 0.35], [0, 0.15], [-Infinity, 0.0]]);
+      mcSum += s * 0.45; mcW += 0.45;
+      if (c.opmEbitdaPct >= 20) pos.push(`OPM ${c.opmEbitdaPct.toFixed(1)}%`);
+      else if (c.opmEbitdaPct < 3) neg.push(`Thin/Neg OPM ${c.opmEbitdaPct.toFixed(1)}%`);
+    }
+    if (c.freeCashFlowCr != null && !isFin) {
+      let s = 0.2;
+      if (c.freeCashFlowCr > 0) {
+        const fcfYield = c.marketCapCr && c.marketCapCr > 0 ? (c.freeCashFlowCr / c.marketCapCr) * 100 : 1;
+        s = fcfYield >= 3 ? 1.0 : fcfYield >= 1 ? 0.82 : 0.65;
+        pos.push(`Positive FCF ₹${fmtInt(c.freeCashFlowCr)} Cr`);
+      } else {
+        s = 0.12;
+        neg.push(`Negative FCF`);
+      }
+      mcSum += s * 0.4; mcW += 0.4;
+    }
+    if (c.eps != null) {
+      const s = c.eps > 0 ? 1.0 : 0.0;
+      mcSum += s * 0.15; mcW += 0.15;
+      if (c.eps <= 0) neg.push(`Loss-making (EPS ₹${c.eps.toFixed(1)})`);
+    }
+    const mcRatio = mcW > 0 ? mcSum / mcW : 0.45;
+
+    // 4. Balance Sheet & Promoter Governance (0..1)
+    let balSum = 0, balW = 0;
+    if (c.debtToEquity != null && !isFin) {
+      let s = 0.5;
+      if (c.debtToEquity <= 0.1) { s = 1.0; pos.push(`Virtually Debt-Free (D/E ${c.debtToEquity.toFixed(2)})`); }
+      else if (c.debtToEquity <= 0.5) { s = 0.8; }
+      else if (c.debtToEquity <= 1.0) { s = 0.5; }
+      else if (c.debtToEquity <= 2.0) { s = 0.22; neg.push(`High Debt (D/E ${c.debtToEquity.toFixed(2)})`); }
+      else { s = 0.0; neg.push(`Heavy Leverage (D/E ${c.debtToEquity.toFixed(2)})`); }
+      balSum += s * 0.45; balW += 0.45;
+    }
+    if (c.promoterHoldingPct != null) {
+      const s = c.promoterHoldingPct >= 55 ? 1.0 : c.promoterHoldingPct >= 40 ? 0.78 : c.promoterHoldingPct >= 20 ? 0.55 : (isFin ? 0.65 : 0.35);
+      balSum += s * 0.2; balW += 0.2;
+      if (c.promoterHoldingPct >= 55) pos.push(`Promoter ${c.promoterHoldingPct.toFixed(1)}%`);
+    }
+    if (c.promoterPledgedOfHoldingPct != null) {
+      const pl = c.promoterPledgedOfHoldingPct;
+      let s = 1.0;
+      if (pl === 0) { s = 1.0; }
+      else if (pl <= 5) { s = 0.75; }
+      else if (pl <= 20) { s = 0.35; neg.push(`Promoter Pledge ${pl.toFixed(1)}%`); }
+      else { s = 0.0; neg.push(`High Pledge ${pl.toFixed(1)}%`); }
+      balSum += s * 0.35; balW += 0.35;
+    }
+    const balRatio = balW > 0 ? balSum / balW : 0.55;
+
+    // 5. Valuation Discipline (0..1)
+    let valSum = 0, valW = 0;
+    if (c.peRatio != null) {
+      let s = 0.0;
+      if (c.peRatio <= 0) { s = 0.0; }
+      else if (c.peRatio <= 16) { s = 1.0; pos.push(`Attractive P/E ${c.peRatio.toFixed(1)}x`); }
+      else if (c.peRatio <= 26) { s = 0.78; }
+      else if (c.peRatio <= 40) { s = 0.5; }
+      else if (c.peRatio <= 65) { s = 0.25; neg.push(`Expensive P/E ${c.peRatio.toFixed(1)}x`); }
+      else { s = 0.05; neg.push(`Extreme P/E ${c.peRatio.toFixed(1)}x`); }
+      valSum += s * 0.6; valW += 0.6;
+    }
+    if (c.pbRatio != null) {
+      let s = 0.4;
+      if (c.pbRatio <= 0) { s = 0.0; }
+      else if (c.pbRatio <= 2.5) { s = 1.0; if (c.pbRatio <= 2.0) pos.push(`Reasonable P/B ${c.pbRatio.toFixed(1)}x`); }
+      else if (c.pbRatio <= 5.0) { s = 0.68; }
+      else if (c.pbRatio <= 10.0) { s = 0.35; }
+      else { s = 0.12; neg.push(`Rich P/B ${c.pbRatio.toFixed(1)}x`); }
+      valSum += s * 0.4; valW += 0.4;
+    }
+    const valRatio = valW > 0 ? valSum / valW : 0.45;
+
+    const pEff = Math.round(effRatio * w.eff);
+    const pGrowth = Math.round(grRatio * w.growth);
+    const pMargin = Math.round(mcRatio * w.margin);
+    const pBalance = Math.round(balRatio * w.balance);
+    const pVal = Math.round(valRatio * w.val);
+
+    let total = Math.max(0, Math.min(100, pEff + pGrowth + pMargin + pBalance + pVal));
+
+    // Risk / Red-Flag Guards
+    let label = "HOLD";
+    if (total >= 75) label = "STRONG BUY";
+    else if (total >= 60) label = "BUY";
+    else if (total >= 42) label = "HOLD";
+    else if (total >= 28) label = "REDUCE";
+    else label = "STRONG SELL";
+
+    if (c.eps != null && c.eps <= 0) {
+      total = Math.min(total, 36);
+      label = total < 28 ? "STRONG SELL" : "REDUCE";
+    }
+    if (c.promoterPledgedOfHoldingPct != null && c.promoterPledgedOfHoldingPct > 25) {
+      total = Math.min(total, 38);
+      if (label === "STRONG BUY" || label === "BUY" || label === "HOLD") label = "REDUCE";
+    } else if (c.promoterPledgedOfHoldingPct != null && c.promoterPledgedOfHoldingPct > 5 && label === "STRONG BUY") {
+      label = "BUY";
+    }
+    if (c.peRatio != null && c.peRatio > 80 && (label === "STRONG BUY" || label === "BUY")) {
+      label = "HOLD";
+    }
+
+    c.signalScore = total;
+    c.signalLabel = label;
+    c.signalRank = SIGNAL_RANK[label] || 0;
+    c.signalPillars = {
+      eff: { score: pEff, max: w.eff },
+      growth: { score: pGrowth, max: w.growth },
+      margin: { score: pMargin, max: w.margin },
+      balance: { score: pBalance, max: w.balance },
+      val: { score: pVal, max: w.val }
+    };
+    c.signalDrivers = [
+      ...pos.slice(0, 3).map((t) => ({ type: "pos", text: "+ " + t })),
+      ...neg.slice(0, 3).map((t) => ({ type: "neg", text: "− " + t }))
+    ];
+  }
+
+  function signalBadgeHtml(label) {
+    if (!label) return '<span class="sig-pill sig-pill-hold">UNRATED</span>';
+    const cls = "sig-pill-" + label.toLowerCase().replace(/\s+/g, "-");
+    return `<span class="sig-pill ${cls}">${escapeHtml(label)}</span>`;
+  }
+
+  function computeAllSignals() {
+    for (const c of state.all) {
+      scoreCompany(c, state.sigStyle);
+    }
+    state.signalsAll = state.all.filter((c) => c.signalScore != null);
+
+    const buys = state.signalsAll.filter((c) => c.signalLabel === "STRONG BUY" || c.signalLabel === "BUY").length;
+    const sells = state.signalsAll.filter((c) => c.signalLabel === "STRONG SELL" || c.signalLabel === "REDUCE").length;
+    $("nav-buy-badge").textContent = `${fmtInt(buys)} Buy`;
+    $("nav-sell-badge").textContent = `${fmtInt(sells)} Sell`;
+
+    applySignalFilters();
+  }
+
+  function applySignalFilters() {
+    const q = $("s-search").value.trim().toLowerCase();
+    const sigFilter = $("s-signal").value;
+    const ex = $("s-exchange").value;
+    const sector = $("s-sector").value;
+    const mcapTier = $("s-mcap").value;
+    const sPriceMin = readNumericInput("s-price-min");
+    const sPriceMax = readNumericInput("s-price-max");
+
+    const universe = state.signalsAll.filter((c) => {
+      if (q) {
+        const hay = `${c.primarySymbol || ""} ${c.nseSymbol || ""} ${c.bseSymbol || ""} ${c.bseCode || ""} ${c.isin || ""} ${c.name || ""} ${c.industry || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (ex === "NSE_ALL" && !c.nseSymbol) return false;
+      if (ex === "BSE_ALL" && !c.bseCode && !c.bseSymbol) return false;
+      if ((ex === "NSE & BSE" || ex === "NSE" || ex === "BSE") && c.exchange !== ex) return false;
+      if (sector !== "ALL" && c.sector !== sector) return false;
+
+      const mc = c.marketCapCr;
+      if (mcapTier === "GT500" && (mc == null || mc < 500)) return false;
+      if (mcapTier === "GT100" && (mc == null || mc < 100)) return false;
+      if (mcapTier === "LARGE" && (mc == null || mc <= 20000)) return false;
+      if (mcapTier === "MID" && (mc == null || mc <= 5000 || mc > 20000)) return false;
+      if (mcapTier === "SMALL" && (mc == null || mc < 500 || mc > 5000)) return false;
+      if (sPriceMin != null && (c.price == null || c.price < sPriceMin)) return false;
+      if (sPriceMax != null && (c.price == null || c.price > sPriceMax)) return false;
+
+      return true;
+    });
+
+    // Update signal counts for the active liquidity/exchange/sector universe
+    const counts = { "STRONG BUY": 0, "BUY": 0, "HOLD": 0, "REDUCE": 0, "STRONG SELL": 0 };
+    for (const c of universe) counts[c.signalLabel]++;
+    $("sig-cnt-strong-buy").textContent = fmtInt(counts["STRONG BUY"]);
+    $("sig-cnt-buy").textContent = fmtInt(counts["BUY"]);
+    $("sig-cnt-hold").textContent = fmtInt(counts["HOLD"]);
+    $("sig-cnt-reduce").textContent = fmtInt(counts["REDUCE"]);
+    $("sig-cnt-strong-sell").textContent = fmtInt(counts["STRONG SELL"]);
+
+    state.signalsFiltered = universe.filter((c) => {
+      if (sigFilter === "ALL") return true;
+      if (sigFilter === "BUY_ALL") return c.signalLabel === "STRONG BUY" || c.signalLabel === "BUY";
+      if (sigFilter === "SELL_ALL") return c.signalLabel === "STRONG SELL" || c.signalLabel === "REDUCE";
+      return c.signalLabel === sigFilter;
+    });
+
+    sortSignals();
+    state.sigPage = 1;
+    renderConvictionLists(universe);
+    renderSignalsTable();
+  }
+
+  function sortSignals() {
+    const key = state.sigSortKey;
+    const mult = state.sigSortDir === "asc" ? 1 : -1;
+    state.signalsFiltered.sort((a, b) => {
+      const va = a[key];
+      const vb = b[key];
+      if (va == null && vb == null) return 0;
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (typeof va === "string" || typeof vb === "string") {
+        return String(va).localeCompare(String(vb)) * mult;
+      }
+      if (va === vb && key === "signalScore") {
+        return (b.marketCapCr || 0) - (a.marketCapCr || 0);
+      }
+      return (Number(va) - Number(vb)) * mult;
+    });
+  }
+
+  function renderConvictionLists(universe) {
+    const topBuys = [...universe]
+      .filter((c) => c.signalLabel === "STRONG BUY" || c.signalLabel === "BUY")
+      .sort((a, b) => (b.signalScore - a.signalScore) || ((b.marketCapCr || 0) - (a.marketCapCr || 0)))
+      .slice(0, 5);
+
+    const topSells = [...universe]
+      .filter((c) => c.signalLabel === "STRONG SELL" || c.signalLabel === "REDUCE")
+      .sort((a, b) => (a.signalScore - b.signalScore) || ((b.marketCapCr || 0) - (a.marketCapCr || 0)))
+      .slice(0, 5);
+
+    const renderCard = (c) => `
+      <div class="conv-item" data-id="${escapeHtml(c.id)}">
+        <div class="conv-top">
+          <div class="conv-title">
+            <span class="co-sym">${escapeHtml(c.primarySymbol)}</span>
+            <span>${escapeHtml(c.name)}</span>
+            ${exchangeBadge(c.exchange)}
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <strong>${c.signalScore}/100</strong>
+            ${signalBadgeHtml(c.signalLabel)}
+          </div>
+        </div>
+        <div class="conv-metrics">
+          MCap ${fmtCr(c.marketCapCr)} · Price ₹${fmtNum(c.price, 2)} · P/E ${fmtNum(c.peRatio, 1)} · ROCE ${fmtPct(c.roce)} · ROE ${fmtPct(c.roe)} · Rev ${fmtPct(c.revenueGrowth1Y)} · Profit ${fmtPct(c.netProfitGrowth1Y)}
+        </div>
+        <div class="reason-tags">
+          ${(c.signalDrivers || []).map((d) => `<span class="reason-tag reason-${d.type}">${escapeHtml(d.text)}</span>`).join("")}
+        </div>
+      </div>`;
+
+    $("top-buys-list").innerHTML = topBuys.length ? topBuys.map(renderCard).join("") : '<div class="muted">No Buy candidates in current filter.</div>';
+    $("top-sells-list").innerHTML = topSells.length ? topSells.map(renderCard).join("") : '<div class="muted">No Sell/Avoid flags in current filter.</div>';
+
+    document.querySelectorAll(".conv-item").forEach((card) => {
+      card.addEventListener("click", () => {
+        const co = state.all.find((x) => x.id === card.getAttribute("data-id"));
+        if (co) openCompanyDrawer(co);
+      });
+    });
+  }
+
+  function renderSignalsTable() {
+    const total = state.signalsFiltered.length;
+    const totalPages = Math.max(1, Math.ceil(total / state.sigPageSize));
+    if (state.sigPage > totalPages) state.sigPage = totalPages;
+
+    const startIdx = (state.sigPage - 1) * state.sigPageSize;
+    const endIdx = Math.min(total, startIdx + state.sigPageSize);
+    const slice = state.signalsFiltered.slice(startIdx, endIdx);
+
+    $("sig-range-info").textContent = total
+      ? `Showing ${fmtInt(startIdx + 1)}–${fmtInt(endIdx)} of ${fmtInt(total)} rated companies`
+      : "No rated companies match active signal filters";
+    $("sig-page-indicator").textContent = `Page ${state.sigPage} / ${totalPages}`;
+    $("btn-sig-prev").disabled = state.sigPage <= 1;
+    $("btn-sig-next").disabled = state.sigPage >= totalPages;
+
+    document.querySelectorAll("#signals-table thead th[data-sig-sort]").forEach((th) => {
+      th.classList.remove("sorted-asc", "sorted-desc");
+      if (th.getAttribute("data-sig-sort") === state.sigSortKey) {
+        th.classList.add(state.sigSortDir === "asc" ? "sorted-asc" : "sorted-desc");
+      }
+    });
+
+    const tbody = $("signals-table-body");
+    tbody.innerHTML = slice.map((c) => {
+      const scoreColor = c.signalScore >= 75 ? "#10b981" : c.signalScore >= 60 ? "#22d3ee" : c.signalScore >= 42 ? "#94a3b8" : c.signalScore >= 28 ? "#f59e0b" : "#ef4444";
+      const pledgeVal = c.promoterPledgedOfHoldingPct;
+      const pledgeCls = pledgeVal != null && pledgeVal > 10 ? "neg" : pledgeVal != null && pledgeVal > 0 ? "warn" : "";
+      return `<tr data-id="${escapeHtml(c.id)}">
+        <td class="sticky-col">
+          <div class="co-sym">${escapeHtml(c.primarySymbol || "—")}</div>
+          <div class="co-name" title="${escapeHtml(c.name)}">${escapeHtml(c.name || "—")}</div>
+          <div class="co-codes">${escapeHtml(c.sector || "—")}</div>
+        </td>
+        <td>${signalBadgeHtml(c.signalLabel)}</td>
+        <td class="num">
+          <div class="score-bar-wrap">
+            <strong>${c.signalScore}</strong>
+            <div class="score-bar"><div class="score-bar-fill" style="width:${c.signalScore}%;background:${scoreColor}"></div></div>
+          </div>
+        </td>
+        <td>${exchangeBadge(c.exchange)}</td>
+        <td class="num">${c.marketCapCr != null ? fmtInt(c.marketCapCr) : "—"}</td>
+        <td class="num">${c.price != null ? "₹" + fmtNum(c.price, 2) : "—"}</td>
+        <td class="num">${fmtNum(c.peRatio, 2)}</td>
+        <td class="num">${fmtNum(c.pbRatio, 2)}</td>
+        <td class="num">${fmtPct(c.roce)}</td>
+        <td class="num">${fmtPct(c.roe)}</td>
+        <td class="num ${colorClass(c.revenueGrowth1Y)}">${fmtPct(c.revenueGrowth1Y)}</td>
+        <td class="num ${colorClass(c.netProfitGrowth1Y)}">${fmtPct(c.netProfitGrowth1Y)}</td>
+        <td class="num">${fmtPct(c.opmEbitdaPct)}</td>
+        <td class="num">${fmtNum(c.debtToEquity, 2)}</td>
+        <td class="num ${colorClass(c.freeCashFlowCr)}">${c.freeCashFlowCr != null ? fmtInt(c.freeCashFlowCr) : "—"}</td>
+        <td class="num ${pledgeCls}">${fmtPct(pledgeVal)}</td>
+        <td><div class="reason-tags">${(c.signalDrivers || []).map((d) => `<span class="reason-tag reason-${d.type}">${escapeHtml(d.text)}</span>`).join("")}</div></td>
+      </tr>`;
+    }).join("");
+
+    tbody.querySelectorAll("tr").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        const co = state.all.find((x) => x.id === tr.getAttribute("data-id"));
+        if (co) openCompanyDrawer(co);
+      });
+    });
+  }
+
+  function exportSignalsCsv() {
+    if (!state.signalsFiltered.length) return;
+    const cols = [
+      "primarySymbol", "name", "signalLabel", "signalScore", "exchange", "nseSymbol", "bseCode", "sector",
+      "marketCapCr", "price", "peRatio", "pbRatio", "roce", "roe", "revenueGrowth1Y", "netProfitGrowth1Y",
+      "opmEbitdaPct", "debtToEquity", "freeCashFlowCr", "promoterHoldingPct", "promoterPledgedOfHoldingPct", "drivers"
+    ];
+    const esc = (v) => {
+      if (v == null) return "";
+      const s = String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const lines = [cols.join(",")];
+    for (const c of state.signalsFiltered) {
+      lines.push(cols.map((k) => {
+        if (k === "drivers") return esc((c.signalDrivers || []).map((d) => d.text).join(" | "));
+        return esc(c[k]);
+      }).join(","));
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `india_fundamental_signals_${state.sigStyle}_${state.signalsFiltered.length}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  function switchView(view) {
+    state.activeView = view;
+    $("view-screener").classList.toggle("hidden", view !== "screener");
+    $("view-signals").classList.toggle("hidden", view !== "signals");
+    $("sidebar-screener").classList.toggle("hidden", view !== "screener");
+    $("sidebar-signals").classList.toggle("hidden", view !== "signals");
+    $("nav-tab-screener").classList.toggle("active", view === "screener");
+    $("nav-tab-signals").classList.toggle("active", view === "signals");
+    if (window.location.hash !== "#" + view) {
+      history.replaceState(null, "", "#" + view);
+    }
+  }
+
+  function updateFilterCounter() {
+    const ids = ["f-price-min","f-price-max","f-eps-min","f-rev-min","f-pat-min","f-roe-min","f-roce-min","f-de-max","f-opm-min","f-pe-min","f-pe-max","f-pb-max","f-fcf-min","f-prom-min","f-pledge-max"];
+    let cnt = 0;
+    if ($("f-search").value.trim()) cnt++;
+    if ($("f-exchange").value !== "ALL") cnt++;
+    if ($("f-sector").value !== "ALL") cnt++;
+    if ($("f-mcap").value !== "ALL") cnt++;
+    for (const id of ids) {
+      if ($(id) && $(id).value.trim() !== "") cnt++;
+    }
+    const badge = $("active-filter-count");
+    if (badge) {
+      badge.textContent = cnt ? `${cnt} active filter${cnt > 1 ? "s" : ""}` : "All companies";
+    }
+  }
+
+  function applyFilters() {
+    const q = $("f-search").value.trim().toLowerCase();
+    const ex = $("f-exchange").value;
+    const sector = $("f-sector").value;
+    const mcapTier = $("f-mcap").value;
+
+    const priceMin = readNumericInput("f-price-min");
+    const priceMax = readNumericInput("f-price-max");
+    const epsMin = readNumericInput("f-eps-min");
+    const revMin = readNumericInput("f-rev-min");
+    const patMin = readNumericInput("f-pat-min");
+    const roeMin = readNumericInput("f-roe-min");
+    const roceMin = readNumericInput("f-roce-min");
+    const deMax = readNumericInput("f-de-max");
+    const opmMin = readNumericInput("f-opm-min");
+    const peMin = readNumericInput("f-pe-min");
+    const peMax = readNumericInput("f-pe-max");
+    const pbMax = readNumericInput("f-pb-max");
+    const fcfMin = readNumericInput("f-fcf-min");
+    const promMin = readNumericInput("f-prom-min");
+    const pledgeMax = readNumericInput("f-pledge-max");
+    const pledgeMin = state.activePreset === "pledgeRisk" ? 5 : null;
+
+    state.filtered = state.all.filter((c) => {
+      if (q) {
+        const hay = `${c.primarySymbol || ""} ${c.nseSymbol || ""} ${c.bseSymbol || ""} ${c.bseCode || ""} ${c.isin || ""} ${c.name || ""} ${c.industry || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+
+      if (ex === "NSE_ALL" && !c.nseSymbol) return false;
+      if (ex === "BSE_ALL" && !c.bseCode && !c.bseSymbol) return false;
+      if ((ex === "NSE & BSE" || ex === "NSE" || ex === "BSE") && c.exchange !== ex) return false;
+
+      if (sector !== "ALL" && c.sector !== sector) return false;
+
+      if (mcapTier !== "ALL") {
+        const mc = c.marketCapCr;
+        if (mc == null) return false;
+        if (mcapTier === "LARGE" && mc <= 20000) return false;
+        if (mcapTier === "MID" && (mc <= 5000 || mc > 20000)) return false;
+        if (mcapTier === "SMALL" && (mc < 500 || mc > 5000)) return false;
+        if (mcapTier === "MICRO" && mc >= 500) return false;
+      }
+
+      if (priceMin != null && (c.price == null || c.price < priceMin)) return false;
+      if (priceMax != null && (c.price == null || c.price > priceMax)) return false;
+      if (epsMin != null && (c.eps == null || c.eps < epsMin)) return false;
+      if (revMin != null && (c.revenueGrowth1Y == null || c.revenueGrowth1Y < revMin)) return false;
+      if (patMin != null && (c.netProfitGrowth1Y == null || c.netProfitGrowth1Y < patMin)) return false;
+      if (roeMin != null && (c.roe == null || c.roe < roeMin)) return false;
+      if (roceMin != null && (c.roce == null || c.roce < roceMin)) return false;
+      if (deMax != null && (c.debtToEquity == null || c.debtToEquity > deMax)) return false;
+      if (opmMin != null && (c.opmEbitdaPct == null || c.opmEbitdaPct < opmMin)) return false;
+      if (peMin != null && (c.peRatio == null || c.peRatio < peMin)) return false;
+      if (peMax != null && (c.peRatio == null || c.peRatio > peMax || c.peRatio <= 0)) return false;
+      if (pbMax != null && (c.pbRatio == null || c.pbRatio > pbMax || c.pbRatio <= 0)) return false;
+      if (fcfMin != null && (c.freeCashFlowCr == null || c.freeCashFlowCr < fcfMin)) return false;
+      if (promMin != null && (c.promoterHoldingPct == null || c.promoterHoldingPct < promMin)) return false;
+      if (pledgeMax != null && (c.promoterPledgedOfHoldingPct == null || c.promoterPledgedOfHoldingPct > pledgeMax)) return false;
+      if (pledgeMin != null && (c.promoterPledgedOfHoldingPct == null || c.promoterPledgedOfHoldingPct < pledgeMin)) return false;
+
+      return true;
+    });
+
+    sortFiltered();
+    state.page = 1;
+    updateFilterCounter();
+    renderAll();
+  }
+
+  function sortFiltered() {
+    const key = state.sortKey;
+    const mult = state.sortDir === "asc" ? 1 : -1;
+    state.filtered.sort((a, b) => {
+      const va = a[key];
+      const vb = b[key];
+      if (va == null && vb == null) return 0;
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (typeof va === "string" || typeof vb === "string") {
+        return String(va).localeCompare(String(vb)) * mult;
+      }
+      return (Number(va) - Number(vb)) * mult;
+    });
+  }
+
+  function renderMetadata() {
+    const m = state.metadata;
+    if (!m) return;
+    $("meta-total").textContent = fmtInt(m.totalCompanies);
+    $("meta-dual").textContent = fmtInt(m.dualListedCount);
+    $("meta-nse").textContent = fmtInt(m.nseTotalCount);
+    $("meta-bse").textContent = fmtInt(m.bseTotalCount);
+    $("meta-nse-date").textContent = m.nseBhavCopyDate || "—";
+    $("meta-bse-date").textContent = m.bseBhavCopyDate || "—";
+    $("meta-updated").textContent = m.generatedAt ? m.generatedAt.replace("T", " ").slice(0, 19) : "—";
+    if ($("meta-live-prices")) {
+      const lp = m.livePricesAt || m.generatedAt || "";
+      $("meta-live-prices").textContent = lp ? lp.replace("T", " ").slice(0, 19) : "—";
+    }
+  }
+
+  function renderKpis() {
+    const list = state.filtered;
+    $("kpi-count").textContent = fmtInt(list.length);
+    const dual = list.filter((c) => c.exchange === "NSE & BSE").length;
+    const nseOnly = list.filter((c) => c.exchange === "NSE").length;
+    const bseOnly = list.filter((c) => c.exchange === "BSE").length;
+    $("kpi-ex-split").textContent = `${fmtInt(dual)} Dual · ${fmtInt(nseOnly)} NSE-only · ${fmtInt(bseOnly)} BSE-only`;
+
+    const medRoe = median(list.map((c) => c.roe));
+    const medRoce = median(list.map((c) => c.roce));
+    $("kpi-roe-roce").textContent = `${medRoe != null ? medRoe.toFixed(1) + "%" : "—"} / ${medRoce != null ? medRoce.toFixed(1) + "%" : "—"}`;
+
+    const medPe = median(list.filter((c) => c.peRatio > 0 && c.peRatio < 500).map((c) => c.peRatio));
+    const medPb = median(list.filter((c) => c.pbRatio > 0 && c.pbRatio < 100).map((c) => c.pbRatio));
+    $("kpi-pe-pb").textContent = `${medPe != null ? medPe.toFixed(1) + "x" : "—"} / ${medPb != null ? medPb.toFixed(1) + "x" : "—"}`;
+
+    const fcfPos = list.filter((c) => c.freeCashFlowCr != null && c.freeCashFlowCr > 0).length;
+    const lowDe = list.filter((c) => c.debtToEquity != null && c.debtToEquity < 0.5).length;
+    const pctFcf = list.length ? Math.round((fcfPos / list.length) * 100) : 0;
+    const pctDe = list.length ? Math.round((lowDe / list.length) * 100) : 0;
+    $("kpi-fcf-de").textContent = `${pctFcf}% FCF+ / ${pctDe}% Low D/E`;
+
+    const highPledge = list.filter((c) => c.promoterPledgedOfHoldingPct != null && c.promoterPledgedOfHoldingPct > 10).length;
+    $("kpi-pledge").textContent = fmtInt(highPledge);
+  }
+
+  function renderSectorChart() {
+    const map = new Map();
+    for (const c of state.filtered) {
+      const sec = c.sector || "Unclassified";
+      if (!map.has(sec)) map.set(sec, { count: 0, roces: [] });
+      const entry = map.get(sec);
+      entry.count++;
+      if (c.roce != null) entry.roces.push(c.roce);
+    }
+    const top = [...map.entries()]
+      .sort((a, b) => b[1].count - a[1].count)
+      .slice(0, 9);
+
+    if (!top.length) {
+      $("chart-sectors").innerHTML = '<div class="muted">No matching companies</div>';
+      return;
+    }
+    const maxCnt = top[0][1].count;
+    $("chart-sectors").innerHTML = top
+      .map(([sec, info]) => {
+        const w = Math.max(4, Math.round((info.count / maxCnt) * 100));
+        const medRoce = median(info.roces);
+        const roceTxt = medRoce != null ? `${medRoce.toFixed(1)}%` : "—";
+        return `
+          <div class="bar-row" data-sector="${escapeHtml(sec)}">
+            <div class="bar-label" title="${escapeHtml(sec)}">${escapeHtml(sec)}</div>
+            <div class="bar-track"><div class="bar-fill" style="width:${w}%"></div></div>
+            <div class="bar-val">${info.count} · ${roceTxt}</div>
+          </div>`;
+      })
+      .join("");
+
+    $("chart-sectors").querySelectorAll(".bar-row").forEach((row) => {
+      row.addEventListener("click", () => {
+        const sec = row.getAttribute("data-sector");
+        if (sec && sec !== "Unclassified") {
+          $("f-sector").value = $("f-sector").value === sec ? "ALL" : sec;
+          applyFilters();
+        }
+      });
+    });
+  }
+
+  function renderScatterChart() {
+    const pts = state.filtered
+      .filter((c) => c.peRatio != null && c.peRatio > 0 && c.peRatio <= 80 && c.roce != null && c.roce >= -20 && c.roce <= 70)
+      .slice(0, 150);
+
+    if (!pts.length) {
+      $("chart-scatter").innerHTML = '<div class="muted">Not enough valuation/ROCE data in current filter</div>';
+      return;
+    }
+
+    const W = 520, H = 220, PADL = 38, PADR = 14, PADT = 12, PADB = 26;
+    const xMap = (pe) => PADL + (pe / 80) * (W - PADL - PADR);
+    const yMap = (roce) => H - PADB - ((roce + 20) / 90) * (H - PADT - PADB);
+
+    const gridLines = [0, 20, 40, 60, 80].map((pe) => {
+      const x = xMap(pe);
+      return `<line x1="${x}" y1="${PADT}" x2="${x}" y2="${H - PADB}" stroke="var(--border)" stroke-dasharray="2,3"/><text x="${x}" y="${H - 8}" fill="var(--text-muted)" font-size="10" text-anchor="middle">${pe}x</text>`;
+    }).join("");
+
+    const yLines = [-10, 0, 15, 30, 50].map((r) => {
+      const y = yMap(r);
+      return `<line x1="${PADL}" y1="${y}" x2="${W - PADR}" y2="${y}" stroke="var(--border)" stroke-dasharray="2,3"/><text x="${PADL - 5}" y="${y + 3}" fill="var(--text-muted)" font-size="10" text-anchor="end">${r}%</text>`;
+    }).join("");
+
+    const dots = pts.map((c) => {
+      const x = xMap(c.peRatio).toFixed(1);
+      const y = yMap(c.roce).toFixed(1);
+      const r = c.marketCapCr ? Math.min(8, Math.max(3, Math.log10(c.marketCapCr + 10) * 1.3)).toFixed(1) : "3.5";
+      const fill = (c.promoterPledgedOfHoldingPct || 0) > 10
+        ? "#f59e0b"
+        : (c.freeCashFlowCr != null && c.freeCashFlowCr > 0 ? "#10b981" : "#3b82f6");
+      return `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" fill-opacity="0.72" stroke="#fff" stroke-width="0.6" data-id="${escapeHtml(c.id)}" style="cursor:pointer"><title>${escapeHtml(c.primarySymbol)} · P/E: ${c.peRatio} · ROCE: ${c.roce}% · MCap: ${fmtCr(c.marketCapCr)}</title></circle>`;
+    }).join("");
+
+    $("chart-scatter").innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:215px;">
+        ${gridLines}${yLines}${dots}
+        <text x="${W / 2}" y="${H}" fill="var(--text-muted)" font-size="9.5" text-anchor="middle">P/E Ratio (x) · Green = FCF+, Blue = FCF-/NA, Amber = Pledged &gt;10%</text>
+      </svg>`;
+
+    $("chart-scatter").querySelectorAll("circle").forEach((dot) => {
+      dot.addEventListener("click", () => {
+        const id = dot.getAttribute("data-id");
+        const co = state.all.find((x) => x.id === id);
+        if (co) openCompanyDrawer(co);
+      });
+    });
+  }
+
+  function renderRiskChart() {
+    const list = state.filtered;
+    const deBuckets = { "Zero / Low (≤0.2)": 0, "Moderate (0.2–1.0)": 0, "Leveraged (>1.0)": 0, "N/A": 0 };
+    const plBuckets = { "0% Pledged (Clean)": 0, "Low (0.1–10%)": 0, "Elevated (10–25%)": 0, "High (>25%)": 0 };
+
+    for (const c of list) {
+      if (c.debtToEquity == null) deBuckets["N/A"]++;
+      else if (c.debtToEquity <= 0.2) deBuckets["Zero / Low (≤0.2)"]++;
+      else if (c.debtToEquity <= 1.0) deBuckets["Moderate (0.2–1.0)"]++;
+      else deBuckets["Leveraged (>1.0)"]++;
+
+      const pl = c.promoterPledgedOfHoldingPct;
+      if (pl == null || pl === 0) plBuckets["0% Pledged (Clean)"]++;
+      else if (pl <= 10) plBuckets["Low (0.1–10%)"]++;
+      else if (pl <= 25) plBuckets["Elevated (10–25%)"]++;
+      else plBuckets["High (>25%)"]++;
+    }
+
+    const mkRows = (obj, colors) => Object.entries(obj).map(([k, v], i) => {
+      const pct = list.length ? ((v / list.length) * 100).toFixed(1) : "0.0";
+      return `<div class="dist-item"><span>${k}</span><span class="dist-pill" style="background:${colors[i]}22;color:${colors[i]}">${fmtInt(v)} (${pct}%)</span></div>`;
+    }).join("");
+
+    $("chart-risk").innerHTML = `
+      <div class="dist-grid">
+        <div class="dist-block">
+          <h4>Debt / Equity Tiers</h4>
+          ${mkRows(deBuckets, ["#10b981", "#3b82f6", "#ef4444", "#94a3b8"])}
+        </div>
+        <div class="dist-block">
+          <h4>Promoter Pledge Risk</h4>
+          ${mkRows(plBuckets, ["#10b981", "#3b82f6", "#f59e0b", "#ef4444"])}
+        </div>
+      </div>`;
+  }
+
+  function renderLeadersChart() {
+    const leaders = [...state.filtered]
+      .filter((c) => c.roce != null && c.roe != null && c.roce < 150 && (c.marketCapCr == null || c.marketCapCr >= 500))
+      .sort((a, b) => (b.roce || 0) - (a.roce || 0))
+      .slice(0, 8);
+
+    if (!leaders.length) {
+      $("chart-leaders").innerHTML = '<div class="muted">No leaders with ROCE &amp; ROE in current filter</div>';
+      return;
+    }
+
+    const maxRoce = Math.max(...leaders.map((c) => c.roce), 25);
+    $("chart-leaders").innerHTML = leaders.map((c) => {
+      const w = Math.max(6, Math.round((c.roce / maxRoce) * 100));
+      return `
+        <div class="bar-row leader-row" data-id="${escapeHtml(c.id)}">
+          <div class="bar-label" title="${escapeHtml(c.name)}"><strong>${escapeHtml(c.primarySymbol)}</strong></div>
+          <div class="bar-track"><div class="bar-fill" style="width:${w}%;background:linear-gradient(90deg,#10b981,#22d3ee)"></div></div>
+          <div class="bar-val">${c.roce.toFixed(1)}% / ${c.roe.toFixed(1)}%</div>
+        </div>`;
+    }).join("");
+
+    $("chart-leaders").querySelectorAll(".leader-row").forEach((row) => {
+      row.addEventListener("click", () => {
+        const id = row.getAttribute("data-id");
+        const co = state.all.find((x) => x.id === id);
+        if (co) openCompanyDrawer(co);
+      });
+    });
+  }
+
+  function renderTable() {
+    const total = state.filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
+    if (state.page > totalPages) state.page = totalPages;
+
+    const startIdx = (state.page - 1) * state.pageSize;
+    const endIdx = Math.min(total, startIdx + state.pageSize);
+    const slice = state.filtered.slice(startIdx, endIdx);
+
+    $("table-range-info").textContent = total
+      ? `Showing ${fmtInt(startIdx + 1)}–${fmtInt(endIdx)} of ${fmtInt(total)} screened companies`
+      : "No companies match active filters";
+    $("page-indicator").textContent = `Page ${state.page} / ${totalPages}`;
+    $("btn-prev-page").disabled = state.page <= 1;
+    $("btn-next-page").disabled = state.page >= totalPages;
+
+    document.querySelectorAll("#companies-table thead th").forEach((th) => {
+      th.classList.remove("sorted-asc", "sorted-desc");
+      if (th.getAttribute("data-sort") === state.sortKey) {
+        th.classList.add(state.sortDir === "asc" ? "sorted-asc" : "sorted-desc");
+      }
+    });
+
+    const tbody = $("table-body");
+    tbody.innerHTML = slice.map((c) => {
+      const chgCls = colorClass(c.changePct);
+      const revCls = colorClass(c.revenueGrowth1Y);
+      const patCls = colorClass(c.netProfitGrowth1Y);
+      const fcfCls = colorClass(c.freeCashFlowCr);
+      const pledgeVal = c.promoterPledgedOfHoldingPct;
+      const pledgeCls = pledgeVal != null && pledgeVal > 10 ? "neg" : pledgeVal != null && pledgeVal > 0 ? "warn" : "";
+
+      return `<tr data-id="${escapeHtml(c.id)}">
+        <td class="sticky-col">
+          <div class="co-sym">${escapeHtml(c.primarySymbol || "—")}</div>
+          <div class="co-name" title="${escapeHtml(c.name)}">${escapeHtml(c.name || "—")}</div>
+          <div class="co-codes">${c.bseCode ? "BSE:" + escapeHtml(c.bseCode) + " · " : ""}${escapeHtml(c.isin || "")}</div>
+        </td>
+        <td>${exchangeBadge(c.exchange)}</td>
+        <td>${escapeHtml(c.sector || "—")}</td>
+        <td class="num">${c.price != null ? "₹" + fmtNum(c.price, 2) : "—"}</td>
+        <td class="num ${chgCls}">${c.changePct != null ? (c.changePct > 0 ? "+" : "") + c.changePct.toFixed(2) + "%" : "—"}</td>
+        <td class="num">${c.marketCapCr != null ? fmtInt(c.marketCapCr) : "—"}</td>
+        <td class="num">${fmtNum(c.eps, 2)}</td>
+        <td class="num ${revCls}">${fmtPct(c.revenueGrowth1Y)}</td>
+        <td class="num ${patCls}">${fmtPct(c.netProfitGrowth1Y)}</td>
+        <td class="num">${fmtPct(c.roe)}</td>
+        <td class="num">${fmtPct(c.roce)}</td>
+        <td class="num">${fmtNum(c.debtToEquity, 2)}</td>
+        <td class="num">${fmtPct(c.opmEbitdaPct)}</td>
+        <td class="num">${fmtNum(c.peRatio, 2)}</td>
+        <td class="num">${fmtNum(c.pbRatio, 2)}</td>
+        <td class="num ${fcfCls}">${c.freeCashFlowCr != null ? fmtInt(c.freeCashFlowCr) : "—"}</td>
+        <td class="num">${fmtPct(c.promoterHoldingPct)}</td>
+        <td class="num ${pledgeCls}">${fmtPct(pledgeVal)}</td>
+      </tr>`;
+    }).join("");
+
+    tbody.querySelectorAll("tr").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        const id = tr.getAttribute("data-id");
+        const co = state.all.find((x) => x.id === id);
+        if (co) openCompanyDrawer(co);
+      });
+    });
+  }
+
+  function renderAll() {
+    renderKpis();
+    renderSectorChart();
+    renderScatterChart();
+    renderRiskChart();
+    renderLeadersChart();
+    renderTable();
+  }
+
+  function renderPriceChart(pts) {
+    if (!pts || pts.length < 2) {
+      $("drawer-price-chart").innerHTML = '<div class="muted">Historical price chart unavailable for this ticker.</div>';
+      return;
+    }
+    const W = 740, H = 180, P = 28;
+    const vals = pts.map((p) => p.close);
+    const min = Math.min(...vals), max = Math.max(...vals);
+    const span = max - min || 1;
+    const xAt = (i) => P + (i / (pts.length - 1)) * (W - P * 2);
+    const yAt = (v) => H - P - ((v - min) / span) * (H - P * 2);
+
+    const linePts = pts.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.close).toFixed(1)}`).join(" ");
+    const areaPts = `${xAt(0).toFixed(1)},${H - P} ${linePts} ${xAt(pts.length - 1).toFixed(1)},${H - P}`;
+    const up = pts[pts.length - 1].close >= pts[0].close;
+    const stroke = up ? "#10b981" : "#ef4444";
+
+    $("drawer-price-chart").innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:180px;">
+        <defs>
+          <linearGradient id="pGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${stroke}" stop-opacity="0.35"/>
+            <stop offset="100%" stop-color="${stroke}" stop-opacity="0.02"/>
+          </linearGradient>
+        </defs>
+        <polygon points="${areaPts}" fill="url(#pGrad)"/>
+        <polyline points="${linePts}" fill="none" stroke="${stroke}" stroke-width="2.2"/>
+        <text x="${P}" y="14" fill="var(--text-muted)" font-size="11">High: ₹${fmtNum(max, 2)} · Low: ₹${fmtNum(min, 2)}</text>
+        <text x="${P}" y="${H - 6}" fill="var(--text-muted)" font-size="10.5">${pts[0].date}</text>
+        <text x="${W - P}" y="${H - 6}" fill="var(--text-muted)" font-size="10.5" text-anchor="end">${pts[pts.length - 1].date}</text>
+      </svg>`;
+  }
+
+  function renderStatementTable(tabKey) {
+    state.activeStmtTab = tabKey;
+    document.querySelectorAll(".stmt-tab").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-tab") === tabKey);
+    });
+    const d = state.activeDetail;
+    const tbl = d ? d[tabKey] : null;
+    if (!tbl || !tbl.rows || !tbl.rows.length) {
+      $("drawer-stmt-table").innerHTML = '<div class="muted">Financial statement table not available for this company.</div>';
+      return;
+    }
+    const head = `<tr><th>Metric</th>${tbl.headers.map((h) => `<th class="num">${escapeHtml(h)}</th>`).join("")}</tr>`;
+    const body = tbl.rows.slice(0, 12).map((r) => `
+      <tr>
+        <td><strong>${escapeHtml(r.label)}</strong></td>
+        ${r.values.map((v) => `<td class="num">${escapeHtml(v)}</td>`).join("")}
+      </tr>`).join("");
+    $("drawer-stmt-table").innerHTML = `<table><thead>${head}</thead><tbody>${body}</tbody></table>`;
+  }
+
+  async function openCompanyDrawer(c) {
+    state.activeCompany = c;
+    state.activeDetail = null;
+    $("drawer-backdrop").classList.remove("hidden");
+    $("detail-drawer").classList.remove("hidden");
+
+    $("drawer-badges").innerHTML = `${exchangeBadge(c.exchange)} ${c.nseSeries ? `<span class="badge badge-nse">Series: ${escapeHtml(c.nseSeries)}</span>` : ""} ${c.bseGroup ? `<span class="badge badge-bse">BSE Group: ${escapeHtml(c.bseGroup)}</span>` : ""}`;
+    $("drawer-title").textContent = `${c.name || c.primarySymbol} (${c.primarySymbol})`;
+    $("drawer-sub").textContent = `ISIN: ${c.isin || "—"} · NSE: ${c.nseSymbol || "—"} · BSE Code: ${c.bseCode || "—"} · ${c.sector || "—"} / ${c.industry || "—"}`;
+    $("drawer-price").textContent = c.price != null ? `₹${fmtNum(c.price, 2)}` : "—";
+    const chg = c.changePct;
+    $("drawer-change").textContent = chg != null ? `${chg > 0 ? "+" : ""}${chg.toFixed(2)}%` : "—";
+    $("drawer-change").className = `change-pill ${chg >= 0 ? "pos" : "neg"}`;
+
+    const links = [];
+    if (c.nseSymbol) links.push(`<a class="btn btn-sm btn-secondary" target="_blank" rel="noopener" href="https://www.nseindia.com/get-quotes/equity?symbol=${encodeURIComponent(c.nseSymbol)}">NSE Page ↗</a>`);
+    if (c.bseCode) links.push(`<a class="btn btn-sm btn-secondary" target="_blank" rel="noopener" href="https://www.bseindia.com/stock-share-price/x/x/${encodeURIComponent(c.bseCode)}/">BSE Page ↗</a>`);
+    links.push(`<a class="btn btn-sm btn-secondary" target="_blank" rel="noopener" href="https://www.screener.in/company/${encodeURIComponent(c.nseSymbol || c.bseCode || c.primarySymbol)}/">Screener.in ↗</a>`);
+    if (c.tickertapeSlug) links.push(`<a class="btn btn-sm btn-secondary" target="_blank" rel="noopener" href="https://www.tickertape.in${escapeHtml(c.tickertapeSlug)}">Tickertape ↗</a>`);
+    $("drawer-links").innerHTML = links.join("");
+
+    if (c.signalScore != null && c.signalPillars) {
+      const p = c.signalPillars;
+      $("drawer-signal-box").classList.remove("hidden");
+      $("drawer-signal-box").innerHTML = `
+        <div class="drawer-sig-head">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <strong>Fundamental Signal:</strong>
+            ${signalBadgeHtml(c.signalLabel)}
+            <span>Score: <strong>${c.signalScore} / 100</strong></span>
+          </div>
+          <span class="muted">Strategy: ${escapeHtml(state.sigStyle)}</span>
+        </div>
+        <div class="pillar-grid">
+          <div class="pillar-chip">Capital Efficiency<strong>${p.eff.score} / ${p.eff.max}</strong></div>
+          <div class="pillar-chip">Growth<strong>${p.growth.score} / ${p.growth.max}</strong></div>
+          <div class="pillar-chip">Margins &amp; Cash<strong>${p.margin.score} / ${p.margin.max}</strong></div>
+          <div class="pillar-chip">Balance &amp; Pledge<strong>${p.balance.score} / ${p.balance.max}</strong></div>
+          <div class="pillar-chip">Valuation<strong>${p.val.score} / ${p.val.max}</strong></div>
+        </div>
+        <div class="reason-tags">
+          ${(c.signalDrivers || []).map((d) => `<span class="reason-tag reason-${d.type}">${escapeHtml(d.text)}</span>`).join("")}
+        </div>`;
+    } else {
+      $("drawer-signal-box").classList.add("hidden");
+    }
+
+    const tiles = [
+      ["Market Cap", fmtCr(c.marketCapCr)],
+      ["EPS (TTM)", c.eps != null ? "₹" + fmtNum(c.eps, 2) : "—"],
+      ["Revenue Growth (1Y)", fmtPct(c.revenueGrowth1Y)],
+      ["Revenue Growth (5Y)", fmtPct(c.revenueGrowth5Y)],
+      ["Net Profit Growth (1Y)", fmtPct(c.netProfitGrowth1Y)],
+      ["ROE %", fmtPct(c.roe)],
+      ["ROCE %", fmtPct(c.roce)],
+      ["Debt to Equity", fmtNum(c.debtToEquity, 2)],
+      ["Operating Profit Margin", fmtPct(c.opmEbitdaPct)],
+      ["EBIT Margin %", fmtPct(c.opmEbitPct)],
+      ["P/E Ratio", fmtNum(c.peRatio, 2)],
+      ["P/B Ratio", fmtNum(c.pbRatio, 2)],
+      ["Free Cash Flow", fmtCr(c.freeCashFlowCr)],
+      ["Operating Cash Flow", fmtCr(c.operatingCashFlowCr)],
+      ["Promoter Holding", fmtPct(c.promoterHoldingPct)],
+      ["Promoter Pledged (% of Prom)", fmtPct(c.promoterPledgedOfHoldingPct)],
+      ["Pledged (% of Total Eq)", fmtPct(c.promoterPledgedTotalPct)],
+      ["FII / DII Holding", `${fmtPct(c.fiiHoldingPct)} / ${fmtPct(c.diiHoldingPct)}`]
+    ];
+    $("drawer-scorecard").innerHTML = tiles.map(([k, v]) => `<div class="score-tile"><div class="st-label">${k}</div><div class="st-val">${v}</div></div>`).join("");
+
+    $("drawer-price-chart").innerHTML = '<div class="muted">Fetching 1Y price chart…</div>';
+    $("drawer-holdings").innerHTML = '<div class="muted">Fetching multi-quarter shareholding &amp; pledge history…</div>';
+    $("drawer-growth-boxes").innerHTML = "";
+    $("drawer-stmt-table").innerHTML = '<div class="muted">Fetching Screener.in financial statements…</div>';
+    $("drawer-screener-status").textContent = "Fetching live filings…";
+    $("drawer-chart-src").textContent = "Fetching Yahoo Finance…";
+    $("drawer-desc").textContent = "Loading…";
+
+    try {
+      const qs = new URLSearchParams({
+        symbol: c.nseSymbol || c.bseSymbol || c.primarySymbol || "",
+        bseCode: c.bseCode || "",
+        sid: c.tickertapeSid || ""
+      });
+      const resp = await fetch(`/api/company-detail?${qs.toString()}`);
+      const d = await resp.json();
+      if (state.activeCompany !== c) return;
+      state.activeDetail = d;
+
+      $("drawer-chart-src").textContent = d.priceSymbol ? `Yahoo Finance (${d.priceSymbol})` : "Unavailable";
+      renderPriceChart(d.priceHistory);
+
+      $("drawer-screener-status").textContent = d.screenerUrl ? `Loaded from ${d.screenerUrl}` : "Screener page unavailable";
+      const gr = d.screenerGrowth || {};
+      const grKeys = Object.keys(gr);
+      if (grKeys.length) {
+        $("drawer-growth-boxes").innerHTML = grKeys.map((title) => `
+          <div class="growth-box">
+            <h5>${escapeHtml(title)}</h5>
+            ${gr[title].map((it) => `<div class="growth-line"><span>${escapeHtml(it.period)}</span><strong>${escapeHtml(it.value)}</strong></div>`).join("")}
+          </div>`).join("");
+      }
+
+      if (d.holdingsHistory && d.holdingsHistory.length) {
+        const rows = d.holdingsHistory.slice(-6).reverse().map((h) => `
+          <tr>
+            <td>${escapeHtml(h.date)}</td>
+            <td class="num">${fmtPct(h.promoterPct)}</td>
+            <td class="num ${h.pledgedOfPromoterPct > 0 ? "warn" : ""}">${fmtPct(h.pledgedOfPromoterPct)}</td>
+            <td class="num">${fmtPct(h.pledgedOfTotalPct)}</td>
+            <td class="num">${fmtPct(h.fiiPct)}</td>
+            <td class="num">${fmtPct(h.diiPct)}</td>
+            <td class="num">${fmtPct(h.retailPct)}</td>
+          </tr>`).join("");
+        $("drawer-holdings").innerHTML = `
+          <div class="stmt-table-wrap"><table>
+            <thead><tr><th>Quarter</th><th class="num">Promoter %</th><th class="num">Pledged (% Prom)</th><th class="num">Pledged (% Tot)</th><th class="num">FII %</th><th class="num">DII %</th><th class="num">Retail %</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table></div>`;
+      } else {
+        $("drawer-holdings").innerHTML = '<div class="muted">Quarterly shareholding trend unavailable for this security.</div>';
+      }
+
+      renderStatementTable(state.activeStmtTab);
+      $("drawer-desc").textContent = d.description || "No business description returned.";
+    } catch (err) {
+      $("drawer-screener-status").textContent = "Failed to fetch live details";
+    }
+  }
+
+  function closeDrawer() {
+    $("drawer-backdrop").classList.add("hidden");
+    $("detail-drawer").classList.add("hidden");
+    state.activeCompany = null;
+  }
+
+  function exportFilteredCsv() {
+    if (!state.filtered.length) return;
+    const cols = [
+      "primarySymbol", "name", "isin", "exchange", "nseSymbol", "bseCode", "sector", "industry",
+      "price", "changePct", "marketCapCr", "eps", "revenueGrowth1Y", "netProfitGrowth1Y",
+      "roe", "roce", "debtToEquity", "opmEbitdaPct", "peRatio", "pbRatio", "freeCashFlowCr",
+      "promoterHoldingPct", "promoterPledgedOfHoldingPct", "promoterPledgedTotalPct"
+    ];
+    const esc = (v) => {
+      if (v == null) return "";
+      const s = String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const lines = [cols.join(",")];
+    for (const c of state.filtered) {
+      lines.push(cols.map((k) => esc(c[k])).join(","));
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `india_stocks_screened_${state.filtered.length}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  function applyPreset(name) {
+    state.activePreset = name;
+    document.querySelectorAll(".preset-chip").forEach((b) => b.classList.toggle("active", b.getAttribute("data-preset") === name));
+
+    const ids = ["f-eps-min","f-rev-min","f-pat-min","f-roe-min","f-roce-min","f-de-max","f-opm-min","f-pe-min","f-pe-max","f-pb-max","f-fcf-min","f-prom-min","f-pledge-max"];
+    ids.forEach((id) => { $(id).value = ""; });
+
+    const cfg = PRESETS[name] ? PRESETS[name]() : {};
+    if (cfg.roeMin != null) $("f-roe-min").value = cfg.roeMin;
+    if (cfg.roceMin != null) $("f-roce-min").value = cfg.roceMin;
+    if (cfg.deMax != null) $("f-de-max").value = cfg.deMax;
+    if (cfg.revMin != null) $("f-rev-min").value = cfg.revMin;
+    if (cfg.patMin != null) $("f-pat-min").value = cfg.patMin;
+    if (cfg.opmMin != null) $("f-opm-min").value = cfg.opmMin;
+    if (cfg.peMin != null) $("f-pe-min").value = cfg.peMin;
+    if (cfg.peMax != null) $("f-pe-max").value = cfg.peMax;
+    if (cfg.pbMax != null) $("f-pb-max").value = cfg.pbMax;
+    if (cfg.fcfMin != null) $("f-fcf-min").value = cfg.fcfMin;
+    if (cfg.promMin != null) $("f-prom-min").value = cfg.promMin;
+    if (cfg.pledgeMax != null) $("f-pledge-max").value = cfg.pledgeMax;
+    if (cfg.sortKey) {
+      state.sortKey = cfg.sortKey;
+      state.sortDir = cfg.sortDir || "desc";
+    } else {
+      state.sortKey = "marketCapCr";
+      state.sortDir = "desc";
+    }
+    applyFilters();
+  }
+
+  async function loadDataset() {
+    $("sync-status").textContent = "Loading NSE & BSE dataset…";
+    $("sync-status").className = "sync-pill";
+    try {
+      const res = await fetch("/api/companies");
+      const data = await res.json();
+      if (!data.ready || !data.companies || !data.companies.length) {
+        $("empty-banner").classList.remove("hidden");
+        $("sync-status").textContent = "Dataset not extracted yet";
+        $("sync-status").className = "sync-pill error";
+        return;
+      }
+      $("empty-banner").classList.add("hidden");
+      state.all = (data.companies || []).filter(Boolean);
+      state.metadata = data.metadata;
+      populateSectorDropdown();
+      renderMetadata();
+      applyFilters();
+      computeAllSignals();
+      $("sync-status").textContent = `Live · ${fmtInt(state.all.length)} Companies`;
+      $("sync-status").className = "sync-pill ok";
+      checkScheduleStatus();
+    } catch (err) {
+      $("sync-status").textContent = "Server connection error";
+      $("sync-status").className = "sync-pill error";
+    }
+  }
+
+  let scheduleTimer = null;
+  let wasBgRunning = false;
+  async function checkScheduleStatus() {
+    try {
+      const res = await fetch("/api/schedule-status");
+      if (!res.ok) return;
+      const st = await res.json();
+      const el = $("meta-premarket");
+      if (el) {
+        if (st.autoRefreshState === "running") {
+          el.textContent = "Updating now…";
+          el.style.color = "var(--accent)";
+        } else {
+          const nextTxt = st.nextPreMarketRun ? st.nextPreMarketRun.replace("T", " ").slice(0, 16) : "08:30 IST";
+          el.textContent = `${nextTxt} IST`;
+          el.title = st.windowsTaskInstalled ? "Scheduled via Windows Task + Server Timer" : "Scheduled via Server Timer";
+          el.style.color = "";
+        }
+      }
+      if (wasBgRunning && st.autoRefreshState !== "running") {
+        wasBgRunning = false;
+        await loadDataset();
+      } else if (st.autoRefreshState === "running") {
+        wasBgRunning = true;
+      }
+      clearTimeout(scheduleTimer);
+      scheduleTimer = setTimeout(checkScheduleStatus, st.autoRefreshState === "running" ? 5000 : 60000);
+    } catch (_) { }
+  }
+
+  async function triggerLivePrices() {
+    const btn = $("btn-live-prices");
+    if (btn) btn.disabled = true;
+    $("sync-status").textContent = "Syncing live NSE & BSE prices…";
+    $("sync-status").className = "sync-pill";
+    try {
+      const res = await fetch("/api/live-prices", { method: "POST" });
+      const info = await res.json();
+      if (!res.ok || info.ok === false) throw new Error(info.error || "Live price sync failed");
+      await loadDataset();
+      $("sync-status").textContent = `Live Prices · ${fmtInt(info.updatedCount)} updated`;
+      $("sync-status").className = "sync-pill ok";
+    } catch (err) {
+      $("sync-status").textContent = "Live price sync failed";
+      $("sync-status").className = "sync-pill error";
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function triggerRefresh() {
+    const btn = $("btn-refresh");
+    const bootBtn = $("btn-bootstrap");
+    btn.disabled = true;
+    if (bootBtn) bootBtn.disabled = true;
+    $("sync-status").textContent = "Extracting NSE, BSE, Tickertape & TradingView…";
+    $("sync-status").className = "sync-pill";
+    try {
+      const res = await fetch("/api/refresh", { method: "POST" });
+      if (!res.ok) throw new Error("Refresh failed");
+      await loadDataset();
+    } catch (err) {
+      $("sync-status").textContent = "Refresh failed — check console";
+      $("sync-status").className = "sync-pill error";
+    } finally {
+      btn.disabled = false;
+      if (bootBtn) bootBtn.disabled = false;
+    }
+  }
+
+  function wireEvents() {
+    let timer = null;
+    const debounceFilter = () => {
+      clearTimeout(timer);
+      timer = setTimeout(applyFilters, 150);
+    };
+
+    $("f-search").addEventListener("input", debounceFilter);
+    ["f-exchange", "f-sector", "f-mcap"].forEach((id) => $(id).addEventListener("change", applyFilters));
+    document.querySelectorAll(".advanced-filters input").forEach((inp) => inp.addEventListener("input", debounceFilter));
+
+    document.querySelectorAll(".preset-chip").forEach((btn) => {
+      btn.addEventListener("click", () => applyPreset(btn.getAttribute("data-preset")));
+    });
+
+    $("btn-toggle-sidebar").addEventListener("click", () => {
+      $("workspace-layout").classList.toggle("sidebar-collapsed");
+    });
+
+    $("btn-reset").addEventListener("click", () => {
+      $("f-search").value = "";
+      $("f-exchange").value = "ALL";
+      $("f-sector").value = "ALL";
+      $("f-mcap").value = "ALL";
+      $("f-price-min").value = "";
+      $("f-price-max").value = "";
+      applyPreset("all");
+    });
+
+    document.querySelectorAll("#companies-table thead th[data-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.getAttribute("data-sort");
+        if (state.sortKey === key) {
+          state.sortDir = state.sortDir === "desc" ? "asc" : "desc";
+        } else {
+          state.sortKey = key;
+          state.sortDir = key === "primarySymbol" || key === "exchange" || key === "sector" ? "asc" : "desc";
+        }
+        sortFiltered();
+        state.page = 1;
+        renderTable();
+      });
+    });
+
+    $("page-size").addEventListener("change", (e) => {
+      state.pageSize = Number(e.target.value) || 50;
+      state.page = 1;
+      renderTable();
+    });
+    $("btn-prev-page").addEventListener("click", () => { if (state.page > 1) { state.page--; renderTable(); } });
+    $("btn-next-page").addEventListener("click", () => { state.page++; renderTable(); });
+
+    if ($("btn-live-prices")) $("btn-live-prices").addEventListener("click", triggerLivePrices);
+    $("btn-refresh").addEventListener("click", triggerRefresh);
+    $("btn-bootstrap").addEventListener("click", triggerRefresh);
+    $("btn-export-filtered").addEventListener("click", exportFilteredCsv);
+    $("btn-theme").addEventListener("click", () => {
+      const html = document.documentElement;
+      html.setAttribute("data-theme", html.getAttribute("data-theme") === "dark" ? "light" : "dark");
+    });
+
+    $("btn-close-drawer").addEventListener("click", closeDrawer);
+    $("drawer-backdrop").addEventListener("click", closeDrawer);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+
+    document.querySelectorAll(".stmt-tab").forEach((btn) => {
+      btn.addEventListener("click", () => renderStatementTable(btn.getAttribute("data-tab")));
+    });
+
+    // Primary view tabs & Buy/Sell Signals controls
+    $("nav-tab-screener").addEventListener("click", () => switchView("screener"));
+    $("nav-tab-signals").addEventListener("click", () => switchView("signals"));
+
+    let sigTimer = null;
+    $("s-search").addEventListener("input", () => {
+      clearTimeout(sigTimer);
+      sigTimer = setTimeout(applySignalFilters, 150);
+    });
+    ["s-price-min", "s-price-max"].forEach((id) => $(id).addEventListener("input", () => {
+      clearTimeout(sigTimer);
+      sigTimer = setTimeout(applySignalFilters, 150);
+    }));
+    ["s-signal", "s-exchange", "s-sector", "s-mcap"].forEach((id) => $(id).addEventListener("change", applySignalFilters));
+    $("s-style").addEventListener("change", (e) => {
+      state.sigStyle = e.target.value;
+      const w = STYLE_WEIGHTS[state.sigStyle] || STYLE_WEIGHTS.balanced;
+      $("sig-weights-summary").textContent = `Eff ${w.eff}% · Growth ${w.growth}% · Margins ${w.margin}% · Balance ${w.balance}% · Val ${w.val}%`;
+      computeAllSignals();
+    });
+
+    document.querySelectorAll(".sig-card").forEach((card) => {
+      card.addEventListener("click", () => {
+        const sig = card.getAttribute("data-sig");
+        $("s-signal").value = $("s-signal").value === sig ? "ALL" : sig;
+        applySignalFilters();
+      });
+    });
+
+    document.querySelectorAll("#signals-table thead th[data-sig-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.getAttribute("data-sig-sort");
+        if (state.sigSortKey === key) {
+          state.sigSortDir = state.sigSortDir === "desc" ? "asc" : "desc";
+        } else {
+          state.sigSortKey = key;
+          state.sigSortDir = key === "primarySymbol" || key === "exchange" ? "asc" : "desc";
+        }
+        sortSignals();
+        state.sigPage = 1;
+        renderSignalsTable();
+      });
+    });
+
+    $("sig-page-size").addEventListener("change", (e) => {
+      state.sigPageSize = Number(e.target.value) || 50;
+      state.sigPage = 1;
+      renderSignalsTable();
+    });
+    $("btn-sig-prev").addEventListener("click", () => { if (state.sigPage > 1) { state.sigPage--; renderSignalsTable(); } });
+    $("btn-sig-next").addEventListener("click", () => { state.sigPage++; renderSignalsTable(); });
+    $("btn-export-signals").addEventListener("click", exportSignalsCsv);
+    $("btn-reset-signals").addEventListener("click", () => {
+      $("s-search").value = "";
+      $("s-signal").value = "ALL";
+      $("s-exchange").value = "ALL";
+      $("s-sector").value = "ALL";
+      $("s-mcap").value = "GT500";
+      $("s-price-min").value = "";
+      $("s-price-max").value = "";
+      state.sigSortKey = "signalScore";
+      state.sigSortDir = "desc";
+      applySignalFilters();
+    });
+    if (window.location.hash === "#signals") {
+      switchView("signals");
+    }
+  }
+
+  wireEvents();
+  loadDataset();
+})();
