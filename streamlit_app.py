@@ -81,8 +81,8 @@ def load_data() -> tuple[pd.DataFrame, Dict]:
         "sector": str,
         "industry": str,
     }
-    df = pd.read_csv(CSV_PATH, dtype=str_cols) if CSV_PATH.exists() else pd.DataFrame()
-    meta = json.loads(META_PATH.read_text(encoding="utf-8")) if META_PATH.exists() else {}
+    df = pd.read_csv(CSV_PATH, dtype=str_cols, encoding="utf-8-sig") if CSV_PATH.exists() else pd.DataFrame()
+    meta = json.loads(META_PATH.read_text(encoding="utf-8-sig")) if META_PATH.exists() else {}
     return df, meta
 
 
@@ -227,7 +227,7 @@ def _load_alerts_state() -> List[Dict[str, Any]]:
         loaded: List[Dict[str, Any]] = []
         if ALERTS_PATH.exists():
             try:
-                raw = json.loads(ALERTS_PATH.read_text(encoding="utf-8"))
+                raw = json.loads(ALERTS_PATH.read_text(encoding="utf-8-sig"))
                 if isinstance(raw, list):
                     loaded = raw
             except Exception:
@@ -295,6 +295,10 @@ def _evaluate_alert(alert: Dict[str, Any], row_by_sym: Dict[str, pd.Series]) -> 
 
 def main() -> None:
     _init_widget_state()
+    if st.session_state.get("live_price_err"):
+        st.error(st.session_state.pop("live_price_err"))
+    elif st.session_state.get("live_price_msg"):
+        st.toast(st.session_state.pop("live_price_msg"), icon="⚡")
     df_raw, meta = load_data()
     if df_raw.empty:
         st.error("Dataset not available yet. Click Refresh below to extract NSE & BSE fundamentals.")
@@ -336,9 +340,14 @@ def main() -> None:
     with top_lp:
         if st.button("⚡ Live Prices", use_container_width=True, help="Fast-sync intraday NSE & BSE prices (~1.5s) while keeping fundamentals"):
             with st.spinner("Syncing live NSE & BSE prices..."):
-                sync_live_prices(DATA_DIR)
-                load_data.clear()
-                st.rerun()
+                lp_res = sync_live_prices(DATA_DIR)
+                if lp_res.get("ok"):
+                    st.session_state["live_price_msg"] = f"Live Prices synced: {int(lp_res.get('updatedCount', 0)):,} stocks updated"
+                    load_data.clear()
+                    st.rerun()
+                else:
+                    st.session_state["live_price_err"] = f"Live price sync error: {lp_res.get('error') or 'Unknown error'}"
+                    st.rerun()
     with top_r1:
         if st.button("↻ Refresh", type="primary", use_container_width=True, help="Re-extract live NSE, BSE, TradingView & Tickertape data"):
             with st.spinner("Extracting live NSE, BSE, TradingView & Tickertape data..."):

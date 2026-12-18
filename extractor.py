@@ -546,7 +546,10 @@ def sync_live_prices(out_dir: Optional[Path] = None) -> Dict[str, Any]:
         "nseSymbol": str, "bseCode": str, "bseSymbol": str, "bseGroup": str,
         "sector": str, "industry": str,
     }
-    df = pd.read_csv(csv_path, dtype=str_cols)
+    df = pd.read_csv(csv_path, dtype=str_cols, encoding="utf-8-sig")
+    for col in ("price", "changePct", "volume"):
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce").astype("float64")
     updated = 0
     for idx, row in df.iterrows():
         nse_sym = str(row.get("nseSymbol") or "").strip().upper() if pd.notna(row.get("nseSymbol")) else ""
@@ -574,7 +577,7 @@ def sync_live_prices(out_dir: Optional[Path] = None) -> Dict[str, Any]:
 
     now_str = datetime.now(IST).isoformat(timespec="seconds")
     if meta_path.exists():
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta = json.loads(meta_path.read_text(encoding="utf-8-sig"))
         meta["livePricesAt"] = now_str
         meta["livePricesUpdated"] = updated
         meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
