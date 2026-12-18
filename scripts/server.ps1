@@ -19,6 +19,7 @@ $script:JS = New-Object System.Web.Script.Serialization.JavaScriptSerializer
 $script:JS.MaxJsonLength = [int]::MaxValue
 $script:JS.RecursionLimit = 100
 $script:DetailCache = @{}
+$script:NewsCache = $null
 
 function Invoke-WebText {
     param([string]$Url, [int]$TimeoutMs = 15000)
@@ -399,6 +400,186 @@ function Sync-LivePrices {
     }
 }
 
+function Get-XmlNodeText {
+    param($Node)
+    if ($null -eq $Node) { return "" }
+    if ($Node -is [System.Xml.XmlNode]) { return [string]$Node.InnerText }
+    return [string]$Node
+}
+
+function Summarize-NewsText {
+    param([string]$Title, [string]$Desc)
+    $clean = [regex]::Replace(([string]$Desc), "<[^>]+>", " ")
+    $clean = [System.Web.HttpUtility]::HtmlDecode($clean)
+    $clean = ([regex]::Replace($clean, "\s+", " ")).Trim()
+    $clean = $clean -replace "(Read more\.?|Click here\.?|Continue reading\.?)$", ""
+    $clean = $clean.Trim()
+    if ([string]::IsNullOrWhiteSpace($clean) -or $clean -eq $Title -or $clean.Length -lt 25) {
+        return "Market update: $Title."
+    }
+    if ($clean.Length -gt 240) {
+        $cut = $clean.Substring(0, 237)
+        $sp = $cut.LastIndexOf(" ")
+        if ($sp -gt 140) { $cut = $cut.Substring(0, $sp) }
+        return "$cut..."
+    }
+    return $clean
+}
+
+function Classify-NewsTopic {
+    param([string]$Text, [string]$Region)
+    $u = $Text.ToUpperInvariant()
+    if ($u -match "RBI|FED|FOMC|INTEREST RATE|INFLATION|CPI|GDP|SEBI|POLICY|TARIFF|BUDGET|CENTRAL BANK|TREASURY|YIELD") {
+        return "Policy & Macro"
+    }
+    if ($u -match "CRUDE|BRENT|OIL|GOLD|SILVER|COPPER|COMMODIT|RUPEE|DOLLAR|USD|INR|FOREX") {
+        return "Commodities & FX"
+    }
+    if ($u -match "NIFTY|SENSEX|DOW|NASDAQ|S&P 500|WALL STREET|FTSE|DAX|NIKKEI|CLOSING BELL|MARKET|RALLY|STOCKS TO WATCH") {
+        return "Indices & Pulse"
+    }
+    if ($u -match "Q1|Q2|Q3|Q4|PROFIT|REVENUE|EARNINGS|DIVIDEND|BUYBACK|IPO|MERGER|ACQUIS|FII|DII|MUTUAL FUND|ORDER|CONTRACT") {
+        return "Earnings & Flows"
+    }
+    if ($Region -eq "international") { return "Global Business" }
+    return "Corporate & Sectors"
+}
+
+function Classify-NewsSentiment {
+    param([string]$Text)
+    $u = $Text.ToUpperInvariant()
+    $pos = ([regex]::Matches($u, "\b(RALLY|SURGE|GAIN|JUMP|BEAT|PROFIT|RISE|UPGRADE|BUY|STRONG|BOOM|RECORD|SOAR|HIGHER|REBOUND)\b")).Count
+    $neg = ([regex]::Matches($u, "\b(FALL|DROP|PLUNGE|TANK|LOSS|CUT|TARIFF|CONFLICT|FEAR|SELL|SLUMP|WAR|CRISIS|DECLINE|LOWER|STRESS)\b")).Count
+    if ($pos -gt $neg) { return "Bullish" }
+    if ($neg -gt $pos) { return "Cautious" }
+    return "Neutral"
+}
+
+function Fetch-MarketNewsRegion {
+    param([array]$Feeds, [string]$Region)
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $rawItems = New-Object 'System.Collections.Generic.List[object]'
+
+    foreach ($f in $Feeds) {
+        try {
+            $xmlRaw = Invoke-WebText -Url $f.url -TimeoutMs 10000
+            [xml]$doc = $xmlRaw
+            $nodes = $doc.rss.channel.item
+            if ($null -eq $nodes) { continue }
+            $take = 0
+            foreach ($it in $nodes) {
+                if ($take -ge 18) { break }
+                $title = (Clean-HtmlText (Get-XmlNodeText $it.title))
+                if ([string]::IsNullOrWhiteSpace($title)) { continue }
+                $normTitle = [regex]::Replace($title.ToUpperInvariant(), "[^A-Z0-9]", "")
+                if ($normTitle.Length -gt 75) { $normTitle = $normTitle.Substring(0, 75) }
+                if (-not $seen.Add($normTitle)) { continue }
+
+                $descRaw = Get-XmlNodeText $it.description
+                $summary = Summarize-NewsText -Title $title -Desc $descRaw
+                $link = (Get-XmlNodeText $it.link).Trim()
+                $pubRaw = (Get-XmlNodeText $it.pubDate).Trim()
+                $tsUnix = [long]0
+                $pubDisplay = $pubRaw
+                $dto = [DateTimeOffset]::MinValue
+                if ([DateTimeOffset]::TryParse($pubRaw, [ref]$dto)) {
+                    $istDto = $dto.ToOffset([TimeSpan]::FromHours(5.5))
+                    $pubDisplay = $istDto.ToString("dd MMM, HH:mm") + " IST"
+                    $tsUnix = $dto.ToUnixTimeSeconds()
+                }
+                $combined = "$title $summary"
+                $topic = Classify-NewsTopic -Text $combined -Region $Region
+                $sentiment = Classify-NewsSentiment -Text $combined
+
+                $rawItems.Add(@{
+                    title     = $title
+                    summary   = $summary
+                    source    = $f.name
+                    region    = $Region
+                    topic     = $topic
+                    sentiment = $sentiment
+                    link      = $link
+                    publishedAt = $pubDisplay
+                    tsUnix    = $tsUnix
+                })
+                $take++
+            }
+        } catch { }
+    }
+
+    $sorted = $rawItems | Sort-Object -Property @{ Expression = { [long]$_["tsUnix"] }; Descending = $true }
+    $itemsOut = New-Object 'System.Collections.Generic.List[object]'
+    $bull = 0; $bear = 0; $neut = 0
+    $topicCounts = @{}
+    $bullets = New-Object 'System.Collections.Generic.List[string]'
+
+    foreach ($obj in $sorted) {
+        $base = $obj.psobject.BaseObject
+        if ($null -eq $base) { continue }
+        $itemsOut.Add($base)
+        if ($base["sentiment"] -eq "Bullish") { $bull++ }
+        elseif ($base["sentiment"] -eq "Cautious") { $bear++ }
+        else { $neut++ }
+        $tp = $base["topic"]
+        if ($topicCounts.ContainsKey($tp)) { $topicCounts[$tp]++ } else { $topicCounts[$tp] = 1 }
+        if ($bullets.Count -lt 4) {
+            $bullets.Add("[$($base['topic'])] $($base['title']) ($($base['source']))")
+        }
+    }
+
+    $themesOut = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($tk in ($topicCounts.GetEnumerator() | Sort-Object -Property Value -Descending | Select-Object -First 5)) {
+        $themesOut.Add(@{ topic = $tk.Key; count = $tk.Value })
+    }
+
+    return @{
+        items = $itemsOut.ToArray()
+        digest = @{
+            totalCount   = $itemsOut.Count
+            bullishCount = $bull
+            bearishCount = $bear
+            neutralCount = $neut
+            themes       = $themesOut.ToArray()
+            briefBullets = $bullets.ToArray()
+        }
+    }
+}
+
+function Get-MarketNews {
+    param([bool]$ForceRefresh = $false)
+    if (-not $ForceRefresh -and $null -ne $script:NewsCache) {
+        if (((Get-Date) - $script:NewsCache.ts).TotalMinutes -lt 3) {
+            return $script:NewsCache.data
+        }
+    }
+
+    $domFeeds = @(
+        @{ name = "ET Markets"; url = "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms" },
+        @{ name = "ET Stocks"; url = "https://economictimes.indiatimes.com/markets/stocks/rssfeeds/2146842.cms" },
+        @{ name = "LiveMint Markets"; url = "https://www.livemint.com/rss/markets" }
+    )
+    $intlFeeds = @(
+        @{ name = "CNBC Markets"; url = "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=15839069" },
+        @{ name = "CNBC World"; url = "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362" },
+        @{ name = "MarketWatch"; url = "https://feeds.content.dowjones.io/public/rss/mw_topstories" },
+        @{ name = "BBC Business"; url = "https://feeds.bbci.co.uk/news/business/rss.xml" }
+    )
+
+    $dom = Fetch-MarketNewsRegion -Feeds $domFeeds -Region "domestic"
+    $intl = Fetch-MarketNewsRegion -Feeds $intlFeeds -Region "international"
+
+    $res = @{
+        ok                  = $true
+        fetchedAt           = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss")
+        domestic            = $dom.items
+        international       = $intl.items
+        domesticDigest      = $dom.digest
+        internationalDigest = $intl.digest
+    }
+    $script:NewsCache = @{ ts = (Get-Date); data = $res }
+    return $res
+}
+
 function Send-Response {
     param(
         $Context,
@@ -633,6 +814,12 @@ try {
                 $sid = $qs["sid"]
                 $detail = Get-CompanyDetail -Symbol $sym -BseCode $bse -Sid $sid
                 Send-Json -Context $ctx -StatusCode 200 -Obj $detail
+            }
+            elseif ($path -eq "/api/news") {
+                $qs = [System.Web.HttpUtility]::ParseQueryString($req.Url.Query)
+                $force = ($qs["refresh"] -eq "1")
+                $newsRes = Get-MarketNews -ForceRefresh $force
+                Send-Json -Context $ctx -StatusCode 200 -Obj $newsRes
             }
             else {
                 $relPath = if ($path -eq "/" -or [string]::IsNullOrEmpty($path)) { "index.html" } else { $path.TrimStart("/") }
