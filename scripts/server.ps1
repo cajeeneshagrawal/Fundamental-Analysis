@@ -20,6 +20,7 @@ $script:JS.MaxJsonLength = [int]::MaxValue
 $script:JS.RecursionLimit = 100
 $script:DetailCache = @{}
 $script:NewsCache = $null
+$script:EventsCache = $null
 
 function Invoke-WebText {
     param([string]$Url, [int]$TimeoutMs = 15000)
@@ -580,6 +581,239 @@ function Get-MarketNews {
     return $res
 }
 
+function Stream-ExchangeRss {
+    param([string]$Url, [int]$MaxItems = 600, [int]$TimeoutMs = 14000)
+    $out = New-Object 'System.Collections.Generic.List[object]'
+    $req = [System.Net.HttpWebRequest]::Create($Url)
+    $req.Method = "GET"
+    $req.UserAgent = $script:UA
+    $req.Timeout = $TimeoutMs
+    $req.ReadWriteTimeout = $TimeoutMs
+    $req.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
+    $resp = $req.GetResponse()
+    try {
+        $stream = $resp.GetResponseStream()
+        $settings = New-Object System.Xml.XmlReaderSettings
+        $settings.IgnoreWhitespace = $true
+        $settings.DtdProcessing = [System.Xml.DtdProcessing]::Ignore
+        $reader = [System.Xml.XmlReader]::Create($stream, $settings)
+        $cur = $null
+        $field = ""
+        while ($reader.Read()) {
+            $nt = $reader.NodeType
+            if ($nt -eq [System.Xml.XmlNodeType]::Element) {
+                $ln = $reader.LocalName
+                if ($ln -eq "item") {
+                    $cur = @{ title = ""; link = ""; desc = ""; pubDate = "" }
+                    $field = ""
+                } elseif ($null -ne $cur) {
+                    if ($ln -eq "title" -or $ln -eq "link" -or $ln -eq "description" -or $ln -eq "pubDate") {
+                        $field = $ln
+                    } else {
+                        $field = ""
+                    }
+                }
+            } elseif ($nt -eq [System.Xml.XmlNodeType]::Text -or $nt -eq [System.Xml.XmlNodeType]::CDATA) {
+                if ($null -ne $cur -and $field) {
+                    if ($field -eq "description") { $cur["desc"] += $reader.Value }
+                    else { $cur[$field] += $reader.Value }
+                }
+            } elseif ($nt -eq [System.Xml.XmlNodeType]::EndElement) {
+                $ln = $reader.LocalName
+                if ($ln -eq "item" -and $null -ne $cur) {
+                    $out.Add($cur)
+                    $cur = $null
+                    $field = ""
+                    if ($out.Count -ge $MaxItems) { break }
+                } elseif ($ln -eq $field) {
+                    $field = ""
+                }
+            }
+        }
+        $reader.Close()
+        $stream.Close()
+    } finally {
+        $resp.Close()
+    }
+    return $out
+}
+
+function Classify-CorporateEvent {
+    param([string]$Text)
+    $t = if ($Text) { $Text.ToLowerInvariant() } else { "" }
+    if ($t -match "sub-?division|stock split|face value split|split.*from rs") { return "Stock Split" }
+    if ($t -match "buyback|buy-back|buy back|tender offer") { return "Buyback" }
+    if ($t -match "financial result|unaudited financial|audited financial|quarterly result|quarter ended|half year ended|limited review|relating to:(first|second|third|fourth|annual)") { return "Financial Release" }
+    if ($t -match "\bbonus\b|rights issue|\brights\s+[0-9]") { return "Bonus / Rights" }
+    if ($t -match "dividend") { return "Dividend" }
+    if ($t -match "fund ?raising|\bqip\b|preferential|allotment|debenture|\bncd\b|warrant|\bfpo\b|\bipo\b") { return "Fund Raising / Issue" }
+    if ($t -match "acquir|acquisition|merger|amalgamation|demerger|joint venture|incorporat.*subsidiary|order win|letter of award") { return "Acquisition / M&A" }
+    if ($t -match "board meeting|\bagm\b|\begm\b|postal ballot|general meeting|book closure|trading window|outcome of board") { return "Board Meeting / AGM" }
+    return "Other Corporate Event"
+}
+
+function Try-ParseIstEventDate {
+    param([string]$Raw)
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return $null }
+    $s = $Raw.Trim() -replace "\s+", " "
+    $dto = [DateTimeOffset]::MinValue
+    if ([DateTimeOffset]::TryParse($s, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AllowWhiteSpaces, [ref]$dto)) {
+        if ($s -notmatch "(\+|-)[0-9]{2}:?[0-9]{2}|GMT|UTC") {
+            # NSE & BSE XML pubDate strings are already IST local clock without offset
+            $dto = New-Object DateTimeOffset($dto.DateTime, [TimeSpan]::FromHours(5.5))
+        } else {
+            $dto = $dto.ToOffset([TimeSpan]::FromHours(5.5))
+        }
+        return $dto
+    }
+    return $null
+}
+
+function Get-CorporateEvents {
+    param([bool]$ForceRefresh = $false)
+    if (-not $ForceRefresh -and $null -ne $script:EventsCache) {
+        if (((Get-Date) - $script:EventsCache.ts).TotalMinutes -lt 3) {
+            return $script:EventsCache.data
+        }
+    }
+
+    $feeds = @(
+        @{ name = "NSE Corporate Actions"; ex = "NSE"; url = "https://nsearchives.nseindia.com/content/RSS/Corporate_action.xml"; max = 100 },
+        @{ name = "NSE Board Meetings"; ex = "NSE"; url = "https://nsearchives.nseindia.com/content/RSS/Board_Meetings.xml"; max = 100 },
+        @{ name = "NSE Financial Results"; ex = "NSE"; url = "https://nsearchives.nseindia.com/content/RSS/Financial_Results.xml"; max = 100 },
+        @{ name = "NSE Announcements"; ex = "NSE"; url = "https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml"; max = 700 },
+        @{ name = "BSE Announcements"; ex = "BSE"; url = "https://www.bseindia.com/data/xml/announcements.xml"; max = 1800 }
+    )
+
+    $allRows = New-Object 'System.Collections.Generic.List[object]'
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]'
+    $feedStats = New-Object 'System.Collections.Generic.List[object]'
+
+    foreach ($f in $feeds) {
+        $added = 0
+        try {
+            $rawList = Stream-ExchangeRss -Url $f.url -MaxItems $f.max
+            foreach ($r in $rawList) {
+                $rawTitle = Clean-HtmlText $r.title
+                if ([string]::IsNullOrWhiteSpace($rawTitle)) { continue }
+
+                # Extract BSE 6-digit scrip code (skip 7-digit Mutual Fund schemes)
+                $bseCode = ""
+                $companyName = $rawTitle
+                if ($f.ex -eq "BSE") {
+                    if ($rawTitle -match "\((\d{6})\)\s*$") {
+                        $bseCode = $Matches[1]
+                        $companyName = ($rawTitle -replace "\s*\(\d{6}\)\s*$", "").Trim()
+                    } elseif ($rawTitle -match "\(\d{7,}\)\s*$") {
+                        continue
+                    }
+                } else {
+                    if ($companyName -match "^(.*?)\s*-\s*Ex-Date:") {
+                        $companyName = $Matches[1].Trim()
+                    }
+                }
+
+                $descClean = Clean-HtmlText $r.desc
+                $link = ($r.link).Trim()
+                if ($descClean -and $descClean.Length -gt 240) {
+                    $cut = $descClean.Substring(0, 240)
+                    $sp = $cut.LastIndexOf(" ")
+                    if ($sp -gt 190) { $cut = $cut.Substring(0, $sp) }
+                    $descClean = $cut.TrimEnd(" ", ",", ";", ":") + "..."
+                }
+
+                # Skip empty/trivial NSE subject wrappers
+                $summaryText = $descClean
+                if ([string]::IsNullOrWhiteSpace($summaryText)) { $summaryText = $rawTitle }
+
+                $dto = Try-ParseIstEventDate $r.pubDate
+                $tsUnix = if ($null -ne $dto) { $dto.ToUnixTimeSeconds() } else { [long]0 }
+                $filedDisplay = if ($null -ne $dto) { $dto.ToString("dd MMM, HH:mm") + " IST" } else { "Latest" }
+                $filedDateIst = if ($null -ne $dto) { $dto.ToString("yyyy-MM-dd") } else { "" }
+
+                # Extract explicit future/scheduled Ex-Date, Record Date, or Board Meeting Date
+                $actionDate = $filedDateIst
+                $isScheduled = $false
+                $combinedRaw = "$rawTitle $descClean"
+                if ($combinedRaw -match "(?:Ex-Date|Meeting Date|RECORD DATE)\s*:\s*([0-9]{2}-[A-Za-z]{3}-[0-9]{4})") {
+                    $actDto = Try-ParseIstEventDate $Matches[1]
+                    if ($null -ne $actDto) {
+                        $actionDate = $actDto.ToString("yyyy-MM-dd")
+                        $isScheduled = $true
+                    }
+                }
+
+                $evType = Classify-CorporateEvent $combinedRaw
+                $dedupKey = "$($f.ex)|$([regex]::Replace($companyName.ToUpperInvariant(), '[^A-Z0-9]', ''))|$evType|$actionDate|$($summaryText.Substring(0, [Math]::Min(45, $summaryText.Length)))"
+                if (-not $seen.Add($dedupKey)) { continue }
+
+                $allRows.Add(@{
+                    company      = $companyName
+                    rawTitle     = $rawTitle
+                    bseCode      = $bseCode
+                    exchange     = $f.ex
+                    source       = $f.name
+                    eventType    = $evType
+                    summary      = $summaryText
+                    link         = $link
+                    filedAt      = $filedDisplay
+                    filedDateIst = $filedDateIst
+                    eventDate    = $actionDate
+                    isScheduled  = $isScheduled
+                    tsUnix       = $tsUnix
+                })
+                $added++
+            }
+        } catch { }
+        $feedStats.Add(@{ source = $f.name; exchange = $f.ex; count = $added })
+    }
+
+    # Prioritize key corporate action/financial release events first, then recent meetings/disclosures (cap at 500)
+    $sorted = $allRows | Sort-Object -Property @(
+        @{ Expression = { if ($_["eventType"] -in @("Stock Split","Buyback","Financial Release","Dividend","Bonus / Rights")) { 0 } elseif ($_["eventType"] -in @("Fund Raising / Issue","Acquisition / M&A","Board Meeting / AGM")) { 1 } else { 2 } }; Ascending = $true },
+        @{ Expression = { [long]$_["tsUnix"] }; Descending = $true }
+    ) | Select-Object -First 500
+
+    # Re-sort final curated 500 items strictly newest-first (with scheduled actions prominent)
+    $chronological = $sorted | Sort-Object -Property @{ Expression = { [long]$_["tsUnix"] }; Descending = $true }
+
+    $outList = New-Object 'System.Collections.Generic.List[object]'
+    $catCounts = @{}
+    $upcomingCnt = 0
+    $todayIso = ([DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(5.5))).ToString("yyyy-MM-dd")
+    foreach ($obj in $chronological) {
+        $base = $obj.psobject.BaseObject
+        if ($null -eq $base) { continue }
+        $outList.Add($base)
+        $et = $base["eventType"]
+        if ($catCounts.ContainsKey($et)) { $catCounts[$et]++ } else { $catCounts[$et] = 1 }
+        if ($base["isScheduled"] -and $base["eventDate"] -ge $todayIso) { $upcomingCnt++ }
+    }
+
+    $finCount = if ($catCounts.ContainsKey("Financial Release")) { $catCounts["Financial Release"] } else { 0 }
+    $splitCount = if ($catCounts.ContainsKey("Stock Split")) { $catCounts["Stock Split"] } else { 0 }
+    $bonusCount = if ($catCounts.ContainsKey("Bonus / Rights")) { $catCounts["Bonus / Rights"] } else { 0 }
+    $buybackCount = if ($catCounts.ContainsKey("Buyback")) { $catCounts["Buyback"] } else { 0 }
+    $divCount = if ($catCounts.ContainsKey("Dividend")) { $catCounts["Dividend"] } else { 0 }
+
+    $res = @{
+        ok        = $true
+        fetchedAt = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss")
+        events    = $outList.ToArray()
+        digest    = @{
+            totalCount       = $outList.Count
+            financialCount   = $finCount
+            splitBonusCount  = ($splitCount + $bonusCount)
+            buybackDivCount  = ($buybackCount + $divCount)
+            upcomingCount    = $upcomingCnt
+            categories       = $catCounts
+            feeds            = $feedStats.ToArray()
+        }
+    }
+    $script:EventsCache = @{ ts = (Get-Date); data = $res }
+    return $res
+}
+
 function Send-Response {
     param(
         $Context,
@@ -820,6 +1054,12 @@ try {
                 $force = ($qs["refresh"] -eq "1")
                 $newsRes = Get-MarketNews -ForceRefresh $force
                 Send-Json -Context $ctx -StatusCode 200 -Obj $newsRes
+            }
+            elseif ($path -eq "/api/events") {
+                $qs = [System.Web.HttpUtility]::ParseQueryString($req.Url.Query)
+                $force = ($qs["refresh"] -eq "1")
+                $evRes = Get-CorporateEvents -ForceRefresh $force
+                Send-Json -Context $ctx -StatusCode 200 -Obj $evRes
             }
             else {
                 $relPath = if ($path -eq "/" -or [string]::IsNullOrEmpty($path)) { "index.html" } else { $path.TrimStart("/") }
