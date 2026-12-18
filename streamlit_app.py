@@ -8,7 +8,6 @@ from typing import Dict, Optional
 
 import pandas as pd
 import plotly.express as px
-import plotly.graph_objects as go
 import streamlit as st
 
 from extractor import extract_all, fetch_company_detail
@@ -22,18 +21,28 @@ st.set_page_config(
     page_title="India NSE & BSE Equity Fundamentals Dashboard",
     page_icon="📈",
     layout="wide",
-    initial_sidebar_state="collapsed",
+    initial_sidebar_state="expanded",
 )
 
 st.markdown(
     """
     <style>
-      .block-container { padding-top: 1.4rem; padding-bottom: 2.5rem; }
+      .block-container { padding-top: 0.9rem; padding-bottom: 2rem; }
+      header[data-testid="stHeader"] { height: 2.2rem; background: transparent; }
+      section[data-testid="stSidebar"] { background-color: #121a29; border-right: 1px solid #25344d; }
+      section[data-testid="stSidebar"] .block-container { padding-top: 0.9rem; }
       div[data-testid="stMetric"] {
         background-color: #121a29;
         border: 1px solid #25344d;
         border-radius: 10px;
         padding: 10px 14px;
+      }
+      div[data-testid="stRadio"] > div[role="radiogroup"] { gap: 8px; }
+      div[data-testid="stRadio"] label {
+        background: #121a29;
+        border: 1px solid #25344d;
+        border-radius: 8px;
+        padding: 5px 12px;
       }
       .sig-card-box {
         background-color: #121a29;
@@ -45,6 +54,8 @@ st.markdown(
       .pill-buy { background: rgba(16,185,129,0.2); color: #10b981; padding: 2px 8px; border-radius: 6px; font-weight: 700; font-size: 12px; }
       .pill-sell { background: rgba(239,68,68,0.2); color: #ef4444; padding: 2px 8px; border-radius: 6px; font-weight: 700; font-size: 12px; }
       .pill-hold { background: rgba(148,163,184,0.2); color: #cbd5e1; padding: 2px 8px; border-radius: 6px; font-weight: 700; font-size: 12px; }
+      .sb-meta-row { display: flex; justify-content: space-between; font-size: 12px; color: #8ea3c2; margin-bottom: 3px; }
+      .sb-meta-row strong { color: #e6edf7; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -127,46 +138,78 @@ def filter_mcap(df: pd.DataFrame, tier: str) -> pd.DataFrame:
     return df
 
 
+PRESET_DEFAULTS = {
+    "All Companies": {},
+    "Quality Compounders": {"k_roe": 18.0, "k_roce": 20.0, "k_de": 0.5, "k_fcf": 0.0, "k_pledge": 0.0},
+    "High Growth": {"k_rev": 15.0, "k_pat": 20.0, "k_opm": 15.0},
+    "Deep Value + FCF": {"k_pe_max": 18.0, "k_pb": 2.5, "k_fcf": 0.0, "k_roe": 12.0},
+    "Zero-Debt Cash Cows": {"k_de": 0.1, "k_fcf": 100.0, "k_roce": 15.0},
+    "High Promoter Skin": {"k_prom": 60.0, "k_pledge": 0.0},
+    "Promoter Pledge Monitor": {},
+}
+
+NUMERIC_KEYS = ["k_eps", "k_opm", "k_rev", "k_pat", "k_roe", "k_roce", "k_pe_min", "k_pe_max", "k_pb", "k_de", "k_fcf", "k_prom", "k_pledge"]
+
+
+def _apply_preset_cb() -> None:
+    preset = st.session_state.get("k_preset", "All Companies")
+    for k in NUMERIC_KEYS:
+        st.session_state[k] = None
+    for k, val in PRESET_DEFAULTS.get(preset, {}).items():
+        st.session_state[k] = val
+
+
+def _reset_screener_cb() -> None:
+    st.session_state["k_search"] = ""
+    st.session_state["k_preset"] = "All Companies"
+    st.session_state["k_ex"] = "All (NSE & BSE)"
+    st.session_state["k_sec"] = "All Sectors"
+    st.session_state["k_mcap"] = "All Caps"
+    for k in NUMERIC_KEYS:
+        st.session_state[k] = None
+
+
+def _reset_signals_cb() -> None:
+    st.session_state["s_style"] = "balanced"
+    st.session_state["s_search"] = ""
+    st.session_state["s_action"] = "All Rated Signals"
+    st.session_state["s_ex"] = "All (NSE & BSE)"
+    st.session_state["s_sec"] = "All Sectors"
+    st.session_state["s_mcap"] = "MCap >= ₹500 Cr (Liquid)"
+
+
+def _init_widget_state() -> None:
+    defaults = {
+        "k_search": "",
+        "k_preset": "All Companies",
+        "k_ex": "All (NSE & BSE)",
+        "k_sec": "All Sectors",
+        "k_mcap": "All Caps",
+        "s_style": "balanced",
+        "s_search": "",
+        "s_action": "All Rated Signals",
+        "s_ex": "All (NSE & BSE)",
+        "s_sec": "All Sectors",
+        "s_mcap": "MCap >= ₹500 Cr (Liquid)",
+    }
+    for k, v in defaults.items():
+        st.session_state.setdefault(k, v)
+    for k in NUMERIC_KEYS:
+        st.session_state.setdefault(k, None)
+
+
 def main() -> None:
+    _init_widget_state()
     df_raw, meta = load_data()
-
-    # Header
-    h1, h2, h3 = st.columns([6, 1.5, 1.5])
-    with h1:
-        st.title("🇮🇳 India NSE & BSE Equity Fundamentals Dashboard")
-        st.caption(
-            "Unified intelligence across NSE India Archives, BSE BhavCopy, TradingView, Tickertape, Screener.in & Yahoo Finance"
-        )
-    with h2:
-        if st.button("↻ Refresh Live Data", type="primary", use_container_width=True):
-            with st.spinner("Extracting live NSE, BSE, TradingView & Tickertape data..."):
-                extract_all(DATA_DIR)
-                load_data.clear()
-                st.rerun()
-    with h3:
-        if not df_raw.empty:
-            st.download_button(
-                "⬇ Full CSV",
-                data=df_raw.to_csv(index=False).encode("utf-8"),
-                file_name="nse_bse_companies_fundamentals.csv",
-                mime="text/csv",
-                use_container_width=True,
-            )
-
     if df_raw.empty:
-        st.error("Dataset not available yet. Click 'Refresh Live Data' to extract NSE & BSE fundamentals.")
+        st.error("Dataset not available yet. Click Refresh below to extract NSE & BSE fundamentals.")
+        if st.button("↻ Refresh Live Data", type="primary"):
+            extract_all(DATA_DIR)
+            load_data.clear()
+            st.rerun()
         return
 
-    # Metadata strip
-    mcols = st.columns(7)
-    mcols[0].metric("Total Companies", f"{int(meta.get('totalCompanies', len(df_raw))):,}")
-    mcols[1].metric("NSE & BSE Dual", f"{int(meta.get('dualListedCount', 0)):,}")
-    mcols[2].metric("NSE Listed Total", f"{int(meta.get('nseTotalCount', 0)):,}")
-    mcols[3].metric("BSE Listed Total", f"{int(meta.get('bseTotalCount', 0)):,}")
-    mcols[4].metric("NSE BhavCopy", str(meta.get("nseBhavCopyDate") or "—"))
-    mcols[5].metric("BSE BhavCopy", str(meta.get("bseBhavCopyDate") or "—"))
-    gen_str = str(meta.get("generatedAt") or "—").replace("T", " ")[:19]
-    mcols[6].metric("Last Extracted (IST)", gen_str)
+    sectors = ["All Sectors"] + sorted([str(s) for s in df_raw["sector"].dropna().unique()])
 
     # Pre-score balanced for quick badge counts
     df_scored_default = score_dataframe(df_raw, style="balanced")
@@ -174,57 +217,145 @@ def main() -> None:
     buy_cnt = int(rated_default["signalLabel"].isin(["STRONG BUY", "BUY"]).sum())
     sell_cnt = int(rated_default["signalLabel"].isin(["STRONG SELL", "REDUCE"]).sum())
 
-    tab_screener, tab_signals, tab_detail = st.tabs([
-        "📊 Market Screener & Analytics",
+    # Slim single-row top navigation & actions bar (zero bulky upper headers/filters)
+    nav_views = [
+        "📊 Market Screener",
         f"🎯 Buy / Sell Signals ({buy_cnt:,} Buy · {sell_cnt:,} Sell)",
         "🔍 Company Deep Dive",
-    ])
-
-    # =========================================================================
-    # TAB 1: MARKET SCREENER & ANALYTICS
-    # =========================================================================
-    with tab_screener:
-        preset = st.radio(
-            "Strategy Presets",
-            [
-                "All Companies",
-                "Quality Compounders",
-                "High Growth",
-                "Deep Value + FCF",
-                "Zero-Debt Cash Cows",
-                "High Promoter Skin",
-                "Promoter Pledge Monitor",
-            ],
-            horizontal=True,
+    ]
+    top_l, top_r1, top_r2 = st.columns([6.4, 1.3, 1.3])
+    with top_l:
+        view = st.radio("Navigation", nav_views, horizontal=True, label_visibility="collapsed")
+    with top_r1:
+        if st.button("↻ Refresh", type="primary", use_container_width=True, help="Re-extract live NSE, BSE, TradingView & Tickertape data"):
+            with st.spinner("Extracting live NSE, BSE, TradingView & Tickertape data..."):
+                extract_all(DATA_DIR)
+                load_data.clear()
+                st.rerun()
+    with top_r2:
+        st.download_button(
+            "⬇ Full CSV",
+            data=df_raw.to_csv(index=False).encode("utf-8"),
+            file_name="nse_bse_companies_fundamentals.csv",
+            mime="text/csv",
+            use_container_width=True,
         )
 
-        c1, c2, c3, c4 = st.columns([2.2, 1.1, 1.2, 1.2])
-        search_q = c1.text_input("Search Symbol / Name / ISIN / BSE Code", placeholder="e.g. RELIANCE, 500325, TCS, Steel")
-        ex_choice = c2.selectbox("Exchange", ["All (NSE & BSE)", "All NSE Listed", "All BSE Listed", "NSE & BSE", "NSE", "BSE"])
-        sectors = ["All Sectors"] + sorted([str(s) for s in df_raw["sector"].dropna().unique()])
-        sec_choice = c3.selectbox("Sector", sectors)
-        mcap_choice = c4.selectbox(
-            "Market Cap Tier",
-            ["All Caps", "Large Cap (> ₹20,000 Cr)", "Mid Cap (₹5,000 – ₹20,000 Cr)", "Small Cap (₹500 – ₹5,000 Cr)", "Micro Cap (< ₹500 Cr)"],
+    # =========================================================================
+    # LEFT SIDEBAR (All Filters + Coverage Footer)
+    # =========================================================================
+    with st.sidebar:
+        st.markdown("### 🇮🇳 NSE & BSE Screener")
+        st.caption(f"Live · **{len(df_raw):,}** Companies")
+        st.divider()
+
+        if view == nav_views[0]:
+            sh1, sh2 = st.columns([2, 1])
+            sh1.markdown("**Screener Filters**")
+            sh2.button("↺ Reset", key="btn_reset_scr", on_click=_reset_screener_cb, use_container_width=True)
+
+            search_q = st.text_input("Search Symbol / Name / ISIN", key="k_search", placeholder="RELIANCE, 500325, Steel...")
+            preset = st.selectbox(
+                "Strategy Preset",
+                list(PRESET_DEFAULTS.keys()),
+                key="k_preset",
+                on_change=_apply_preset_cb,
+            )
+            ex_choice = st.selectbox("Exchange", ["All (NSE & BSE)", "All NSE Listed", "All BSE Listed", "NSE & BSE", "NSE", "BSE"], key="k_ex")
+            sec_choice = st.selectbox("Sector", sectors, key="k_sec")
+            mcap_choice = st.selectbox(
+                "Market Cap Tier",
+                ["All Caps", "Large Cap (> ₹20,000 Cr)", "Mid Cap (₹5,000 – ₹20,000 Cr)", "Small Cap (₹500 – ₹5,000 Cr)", "Micro Cap (< ₹500 Cr)"],
+                key="k_mcap",
+            )
+
+            st.markdown("**Returns & Growth**")
+            c1, c2 = st.columns(2)
+            eps_min = c1.number_input("Min EPS (₹)", step=1.0, key="k_eps", placeholder="10")
+            opm_min = c2.number_input("Min OPM %", step=1.0, key="k_opm", placeholder="15")
+            rev_min = c1.number_input("Min Rev Gr %", step=1.0, key="k_rev", placeholder="10")
+            pat_min = c2.number_input("Min Profit Gr %", step=1.0, key="k_pat", placeholder="15")
+            roe_min = c1.number_input("Min ROE %", step=1.0, key="k_roe", placeholder="15")
+            roce_min = c2.number_input("Min ROCE %", step=1.0, key="k_roce", placeholder="18")
+
+            st.markdown("**Valuation, Cash & Debt**")
+            c3, c4 = st.columns(2)
+            pe_min = c3.number_input("Min P/E", step=1.0, key="k_pe_min", placeholder="5")
+            pe_max = c4.number_input("Max P/E", step=1.0, key="k_pe_max", placeholder="30")
+            pb_max = c3.number_input("Max P/B", step=0.5, key="k_pb", placeholder="5")
+            de_max = c4.number_input("Max Debt/Eq", step=0.1, key="k_de", placeholder="0.5")
+            fcf_min = st.number_input("Min FCF (₹ Cr)", step=10.0, key="k_fcf", placeholder="0")
+
+            st.markdown("**Promoter Ownership**")
+            c5, c6 = st.columns(2)
+            prom_min = c5.number_input("Min Prom %", step=1.0, key="k_prom", placeholder="50")
+            pledge_max = c6.number_input("Max Pledge %", step=1.0, key="k_pledge", placeholder="0")
+
+        elif view == nav_views[1]:
+            sh1, sh2 = st.columns([2, 1])
+            sh1.markdown("**Signal Filters**")
+            sh2.button("↺ Reset", key="btn_reset_sig", on_click=_reset_signals_cb, use_container_width=True)
+
+            style_label = st.selectbox(
+                "Scoring Strategy",
+                ["balanced", "quality", "value", "growth"],
+                key="s_style",
+                format_func=lambda k: {
+                    "balanced": "Balanced GARP (Default)",
+                    "quality": "Quality & Low Debt",
+                    "value": "Deep Value & Cash Yield",
+                    "growth": "High Growth Momentum",
+                }[k],
+            )
+            sw = STYLE_WEIGHTS[style_label]
+            st.caption(f"Eff {sw['eff']}% · Growth {sw['growth']}% · Margins {sw['margin']}% · Balance {sw['balance']}% · Val {sw['val']}%")
+
+            sig_search = st.text_input("Search Rated Stocks", key="s_search", placeholder="TCS, BEL, JSWSTEEL...")
+            sig_action = st.selectbox(
+                "Signal Action",
+                ["All Rated Signals", "All Buys (Strong Buy + Buy)", "All Sells (Strong Sell + Reduce)", "STRONG BUY", "BUY", "HOLD", "REDUCE", "STRONG SELL"],
+                key="s_action",
+            )
+            sig_ex = st.selectbox("Exchange", ["All (NSE & BSE)", "All NSE Listed", "All BSE Listed", "NSE & BSE", "NSE", "BSE"], key="s_ex")
+            sig_sec = st.selectbox("Sector", sectors, key="s_sec")
+            sig_mcap = st.selectbox(
+                "Liquidity / Market Cap",
+                ["MCap >= ₹500 Cr (Liquid)", "MCap >= ₹100 Cr", "Large Cap (> ₹20,000 Cr)", "Mid Cap (₹5,000 – ₹20,000 Cr)", "Small Cap (₹500 – ₹5,000 Cr)", "All Caps"],
+                key="s_mcap",
+            )
+
+        else:
+            st.markdown("**Company Selection**")
+            det_ex = st.selectbox("Filter Exchange", ["All (NSE & BSE)", "All NSE Listed", "All BSE Listed", "NSE & BSE", "NSE", "BSE"], key="d_ex")
+            det_sec = st.selectbox("Filter Sector", sectors, key="d_sec")
+            det_df = filter_exchange(df_scored_default, det_ex)
+            if det_sec != "All Sectors":
+                det_df = det_df[det_df["sector"] == det_sec]
+            if det_df.empty:
+                det_df = df_scored_default
+            options = det_df.apply(lambda r: f"{_txt(r['primarySymbol'])} — {_txt(r['name'])} ({_txt(r['exchange'])})", axis=1).tolist()
+            sel_idx = st.selectbox("Choose Company", range(len(options)), format_func=lambda i: options[i])
+
+        # Compact Exchange Coverage Footer in Sidebar
+        st.divider()
+        gen_str = str(meta.get("generatedAt") or "—").replace("T", " ")[:16]
+        st.markdown(
+            f"""
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#8ea3c2;margin-bottom:6px;">Exchange Coverage &amp; Sync</div>
+            <div class="sb-meta-row"><span>Total / Dual</span><strong>{int(meta.get('totalCompanies', len(df_raw))):,} / {int(meta.get('dualListedCount', 0)):,}</strong></div>
+            <div class="sb-meta-row"><span>NSE / BSE</span><strong>{int(meta.get('nseTotalCount', 0)):,} / {int(meta.get('bseTotalCount', 0)):,}</strong></div>
+            <div class="sb-meta-row"><span>NSE BhavCopy</span><strong>{meta.get('nseBhavCopyDate') or '—'}</strong></div>
+            <div class="sb-meta-row"><span>BSE BhavCopy</span><strong>{meta.get('bseBhavCopyDate') or '—'}</strong></div>
+            <div class="sb-meta-row"><span>Updated (IST)</span><strong>{gen_str}</strong></div>
+            <div class="sb-meta-row"><span>Pre-Market Cron</span><strong>08:30 IST (Mon–Fri)</strong></div>
+            """,
+            unsafe_allow_html=True,
         )
 
-        with st.expander("⚙ Numeric Metric Filters (All 12 Fundamentals)", expanded=(preset != "All Companies")):
-            nc1, nc2, nc3, nc4, nc5, nc6 = st.columns(6)
-            eps_min = nc1.number_input("Min EPS (₹)", value=None, step=1.0)
-            rev_min = nc2.number_input("Min Rev Growth 1Y (%)", value=15.0 if preset == "High Growth" else None, step=1.0)
-            pat_min = nc3.number_input("Min Profit Growth 1Y (%)", value=20.0 if preset == "High Growth" else None, step=1.0)
-            roe_min = nc4.number_input("Min ROE (%)", value=18.0 if preset == "Quality Compounders" else (12.0 if preset == "Deep Value + FCF" else None), step=1.0)
-            roce_min = nc5.number_input("Min ROCE (%)", value=20.0 if preset == "Quality Compounders" else (15.0 if preset == "Zero-Debt Cash Cows" else None), step=1.0)
-            de_max = nc6.number_input("Max Debt / Equity", value=0.5 if preset == "Quality Compounders" else (0.1 if preset == "Zero-Debt Cash Cows" else None), step=0.1)
-
-            nc7, nc8, nc9, nc10, nc11, nc12 = st.columns(6)
-            opm_min = nc7.number_input("Min OPM (%)", value=15.0 if preset == "High Growth" else None, step=1.0)
-            pe_max = nc8.number_input("Max P/E", value=18.0 if preset == "Deep Value + FCF" else None, step=1.0)
-            pb_max = nc9.number_input("Max P/B", value=2.5 if preset == "Deep Value + FCF" else None, step=0.5)
-            fcf_min = nc10.number_input("Min FCF (₹ Cr)", value=100.0 if preset == "Zero-Debt Cash Cows" else (0.0 if preset in ("Quality Compounders", "Deep Value + FCF") else None), step=10.0)
-            prom_min = nc11.number_input("Min Promoter (%)", value=60.0 if preset == "High Promoter Skin" else None, step=1.0)
-            pledge_max = nc12.number_input("Max Pledged (% Prom)", value=0.0 if preset in ("Quality Compounders", "High Promoter Skin") else None, step=1.0)
-
+    # =========================================================================
+    # VIEW 1: MARKET SCREENER & ANALYTICS
+    # =========================================================================
+    if view == nav_views[0]:
         df_f = filter_exchange(df_raw, ex_choice)
         df_f = filter_mcap(df_f, mcap_choice)
         if sec_choice != "All Sectors":
@@ -256,6 +387,8 @@ def main() -> None:
             df_f = df_f[df_f["debtToEquity"] <= de_max]
         if opm_min is not None:
             df_f = df_f[df_f["opmEbitdaPct"] >= opm_min]
+        if pe_min is not None:
+            df_f = df_f[df_f["peRatio"] >= pe_min]
         if pe_max is not None:
             df_f = df_f[(df_f["peRatio"] > 0) & (df_f["peRatio"] <= pe_max)]
         if pb_max is not None:
@@ -267,7 +400,6 @@ def main() -> None:
         if pledge_max is not None:
             df_f = df_f[df_f["promoterPledgedOfHoldingPct"] <= pledge_max]
 
-        # Screener KPIs
         k1, k2, k3, k4, k5 = st.columns(5)
         k1.metric("Screened Companies", f"{len(df_f):,}")
         med_roe = df_f["roe"].median() if not df_f["roe"].dropna().empty else None
@@ -281,7 +413,6 @@ def main() -> None:
         k4.metric("FCF+ / Low D/E", f"{fcf_pct:.0f}% / {de_pct:.0f}%")
         k5.metric("Pledge Risk (>10%)", f"{int((df_f['promoterPledgedOfHoldingPct'] > 10).sum()):,}")
 
-        # 4 Charts
         ch1, ch2 = st.columns(2)
         with ch1:
             sec_df = (
@@ -293,17 +424,12 @@ def main() -> None:
             )
             fig_sec = px.bar(
                 sec_df.sort_values("Count"),
-                x="Count",
-                y="sec",
-                orientation="h",
-                color="Median_ROCE",
-                color_continuous_scale="Tealgrn",
+                x="Count", y="sec", orientation="h", color="Median_ROCE", color_continuous_scale="Tealgrn",
                 title="Top Sectors by Screened Count & Median ROCE",
                 labels={"sec": "Sector", "Median_ROCE": "Median ROCE %"},
-                template="plotly_dark",
-                height=320,
+                template="plotly_dark", height=310,
             )
-            fig_sec.update_layout(margin=dict(l=10, r=10, t=40, b=10), paper_bgcolor="#121a29", plot_bgcolor="#121a29")
+            fig_sec.update_layout(margin=dict(l=10, r=10, t=38, b=10), paper_bgcolor="#121a29", plot_bgcolor="#121a29")
             st.plotly_chart(fig_sec, use_container_width=True)
 
         with ch2:
@@ -315,19 +441,14 @@ def main() -> None:
                     axis=1,
                 )
                 fig_sc = px.scatter(
-                    scat,
-                    x="peRatio",
-                    y="roce",
-                    color="Tag",
-                    hover_name="primarySymbol",
+                    scat, x="peRatio", y="roce", color="Tag", hover_name="primarySymbol",
                     hover_data=["name", "marketCapCr", "roe", "debtToEquity"],
                     color_discrete_map={"FCF+": "#10b981", "FCF-/NA": "#3b82f6", "Pledged >10%": "#f59e0b"},
                     title="Valuation vs Capital Efficiency (P/E vs ROCE %)",
                     labels={"peRatio": "P/E Ratio", "roce": "ROCE %"},
-                    template="plotly_dark",
-                    height=320,
+                    template="plotly_dark", height=310,
                 )
-                fig_sc.update_layout(margin=dict(l=10, r=10, t=40, b=10), paper_bgcolor="#121a29", plot_bgcolor="#121a29")
+                fig_sc.update_layout(margin=dict(l=10, r=10, t=38, b=10), paper_bgcolor="#121a29", plot_bgcolor="#121a29")
                 st.plotly_chart(fig_sc, use_container_width=True)
             else:
                 st.info("Not enough P/E & ROCE records in current filter.")
@@ -338,29 +459,22 @@ def main() -> None:
                 lambda x: "N/A" if pd.isna(x) else ("Zero/Low (≤0.2)" if x <= 0.2 else ("Moderate (0.2-1)" if x <= 1.0 else "Leveraged (>1)"))
             ).value_counts().reset_index()
             de_series.columns = ["Tier", "Count"]
-            fig_de = px.pie(
-                de_series, names="Tier", values="Count", hole=0.45,
-                title="Debt / Equity Distribution (Screened)",
-                template="plotly_dark", height=300,
-            )
-            fig_de.update_layout(margin=dict(l=10, r=10, t=40, b=10), paper_bgcolor="#121a29")
+            fig_de = px.pie(de_series, names="Tier", values="Count", hole=0.45, title="Debt / Equity Distribution (Screened)", template="plotly_dark", height=290)
+            fig_de.update_layout(margin=dict(l=10, r=10, t=38, b=10), paper_bgcolor="#121a29")
             st.plotly_chart(fig_de, use_container_width=True)
 
         with ch4:
             leaders = df_f[df_f["roce"].notna() & df_f["roe"].notna() & (df_f["roce"] < 150) & ((df_f["marketCapCr"].isna()) | (df_f["marketCapCr"] >= 500))].sort_values("roce", ascending=False).head(10)
             if not leaders.empty:
                 fig_lead = px.bar(
-                    leaders.sort_values("roce"),
-                    x="roce", y="primarySymbol", orientation="h",
+                    leaders.sort_values("roce"), x="roce", y="primarySymbol", orientation="h",
                     hover_data=["name", "roe", "marketCapCr"],
-                    title="Top Screened ROCE Leaders (%)",
-                    labels={"roce": "ROCE %", "primarySymbol": "Symbol"},
-                    template="plotly_dark", height=300,
+                    title="Top Screened ROCE Leaders (%)", labels={"roce": "ROCE %", "primarySymbol": "Symbol"},
+                    template="plotly_dark", height=290,
                 )
-                fig_lead.update_layout(margin=dict(l=10, r=10, t=40, b=10), paper_bgcolor="#121a29", plot_bgcolor="#121a29")
+                fig_lead.update_layout(margin=dict(l=10, r=10, t=38, b=10), paper_bgcolor="#121a29", plot_bgcolor="#121a29")
                 st.plotly_chart(fig_lead, use_container_width=True)
 
-        # Table & export
         tc1, tc2 = st.columns([5, 1.5])
         tc1.subheader(f"Listed Companies Screener ({len(df_f):,} matching)")
         tc2.download_button(
@@ -380,7 +494,7 @@ def main() -> None:
         st.dataframe(
             df_f[show_cols],
             use_container_width=True,
-            height=520,
+            height=500,
             hide_index=True,
             column_config={
                 "primarySymbol": "Symbol",
@@ -407,39 +521,15 @@ def main() -> None:
         )
 
     # =========================================================================
-    # TAB 2: BUY / SELL SIGNALS (FUNDAMENTALS)
+    # VIEW 2: BUY / SELL SIGNALS (FUNDAMENTALS)
     # =========================================================================
-    with tab_signals:
-        st.info(
-            "Rules-based 5-pillar scoring engine (0–100) across Capital Efficiency, Growth, Margins & Cash Flow, Balance Sheet & Promoter Pledge Risk, and Valuation. For quantitative research only — not investment advice."
-        )
-
-        sc1, sc2, sc3, sc4, sc5 = st.columns([1.3, 1.3, 1.1, 1.1, 1.4])
-        style_label = sc1.selectbox(
-            "Scoring Strategy",
-            ["balanced", "quality", "value", "growth"],
-            format_func=lambda k: {
-                "balanced": "Balanced GARP (Default)",
-                "quality": "Quality & Low Debt",
-                "value": "Deep Value & Cash Yield",
-                "growth": "High Growth Momentum",
-            }[k],
+    elif view == nav_views[1]:
+        st.caption(
+            "Rules-based 5-pillar fundamental scoring engine (0–100) across Capital Efficiency, Growth, Margins & Cash Flow, Balance Sheet & Promoter Pledge Risk, and Valuation. For research only — not investment advice."
         )
         df_sig = df_scored_default if style_label == "balanced" else score_dataframe(df_raw, style=style_label)
         df_sig = df_sig[df_sig["signalScore"].notna()].copy()
         df_sig["signalScore"] = df_sig["signalScore"].astype(int)
-
-        sig_action = sc2.selectbox(
-            "Signal Action",
-            ["All Rated Signals", "All Buys (Strong Buy + Buy)", "All Sells (Strong Sell + Reduce)", "STRONG BUY", "BUY", "HOLD", "REDUCE", "STRONG SELL"],
-        )
-        sig_ex = sc3.selectbox("Exchange", ["All (NSE & BSE)", "All NSE Listed", "All BSE Listed", "NSE & BSE", "NSE", "BSE"], key="sig_ex")
-        sig_sec = sc4.selectbox("Sector", sectors, key="sig_sec")
-        sig_mcap = sc5.selectbox(
-            "Liquidity / Market Cap",
-            ["MCap >= ₹500 Cr (Liquid)", "MCap >= ₹100 Cr", "Large Cap (> ₹20,000 Cr)", "Mid Cap (₹5,000 – ₹20,000 Cr)", "Small Cap (₹500 – ₹5,000 Cr)", "All Caps"],
-        )
-        sig_search = st.text_input("Search Rated Stocks", placeholder="e.g. MUTHOOTFIN, TCS, BEL, JSWSTEEL...")
 
         univ = filter_exchange(df_sig, sig_ex)
         univ = filter_mcap(univ, sig_mcap)
@@ -460,7 +550,6 @@ def main() -> None:
         sk4.metric("Reduce / Caution (28–41)", f"{int((univ['signalLabel'] == 'REDUCE').sum()):,}")
         sk5.metric("Strong Sell / Avoid (<28)", f"{int((univ['signalLabel'] == 'STRONG SELL').sum()):,}")
 
-        # Conviction highlights
         col_buy, col_sell = st.columns(2)
         with col_buy:
             st.subheader("🟢 Top Fundamental Buy Candidates")
@@ -498,7 +587,6 @@ def main() -> None:
                     unsafe_allow_html=True,
                 )
 
-        # Filtered signals table
         if sig_action == "All Buys (Strong Buy + Buy)":
             sig_df_show = univ[univ["signalLabel"].isin(["STRONG BUY", "BUY"])]
         elif sig_action == "All Sells (Strong Sell + Reduce)":
@@ -529,7 +617,7 @@ def main() -> None:
         st.dataframe(
             sig_df_show[sig_cols],
             use_container_width=True,
-            height=520,
+            height=500,
             hide_index=True,
             column_config={
                 "primarySymbol": "Symbol",
@@ -554,13 +642,10 @@ def main() -> None:
         )
 
     # =========================================================================
-    # TAB 3: COMPANY DEEP DIVE
+    # VIEW 3: COMPANY DEEP DIVE
     # =========================================================================
-    with tab_detail:
-        options = df_scored_default.apply(lambda r: f"{r['primarySymbol']} — {r['name']} ({r['exchange']})", axis=1).tolist()
-        sel_idx = st.selectbox("Select Any NSE / BSE Company to Inspect Live Financials", range(len(options)), format_func=lambda i: options[i])
-        co = df_scored_default.iloc[sel_idx]
-
+    else:
+        co = det_df.iloc[sel_idx]
         st.subheader(f"{_txt(co['name'])} ({_txt(co['primarySymbol'])})")
         st.caption(f"ISIN: {_txt(co['isin'])} · NSE: {_txt(co['nseSymbol'])} · BSE Code: {_txt(co['bseCode'])} · {_txt(co['sector'])} / {_txt(co['industry'])}")
 
@@ -576,7 +661,6 @@ def main() -> None:
             if co["drivers"]:
                 st.caption(f"Drivers: {co['drivers']}")
 
-        # 18-metric scorecard
         m1, m2, m3, m4, m5, m6 = st.columns(6)
         m1.metric("Price", _fnum(co["price"], prefix="₹"), f"{co['changePct']:+.2f}%" if pd.notna(co["changePct"]) else None)
         m2.metric("Market Cap", fmt_cr(co["marketCapCr"]))
