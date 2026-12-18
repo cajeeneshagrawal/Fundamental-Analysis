@@ -47,6 +47,15 @@
     evPageSize: 50,
     learnLevel: "history",
     learnDone: [],
+    sectorMedians: {},
+    marketMedians: {},
+    predictAll: [],
+    predictFiltered: [],
+    predSelectedId: null,
+    predSortKey: "predScore",
+    predSortDir: "desc",
+    predPage: 1,
+    predPageSize: 50,
     alerts: [],
     alertNotify: false,
     activeCompany: null,
@@ -142,7 +151,7 @@
       if (c.sector) sectors.add(c.sector);
     }
     const sorted = [...sectors].sort();
-    ["f-sector", "s-sector", "fii-sector", "pl-sector", "unpl-sector"].forEach((id) => {
+    ["f-sector", "s-sector", "fii-sector", "pl-sector", "unpl-sector", "pred-sector"].forEach((id) => {
       const sel = $(id);
       if (!sel) return;
       const current = sel.value;
@@ -596,6 +605,7 @@
     if ($("view-events")) $("view-events").classList.toggle("hidden", view !== "events");
     if ($("view-news")) $("view-news").classList.toggle("hidden", view !== "news");
     if ($("view-learn")) $("view-learn").classList.toggle("hidden", view !== "learn");
+    if ($("view-predict")) $("view-predict").classList.toggle("hidden", view !== "predict");
     if ($("view-alerts")) $("view-alerts").classList.toggle("hidden", view !== "alerts");
     $("sidebar-screener").classList.toggle("hidden", view !== "screener");
     $("sidebar-signals").classList.toggle("hidden", view !== "signals");
@@ -605,6 +615,7 @@
     if ($("sidebar-events")) $("sidebar-events").classList.toggle("hidden", view !== "events");
     if ($("sidebar-news")) $("sidebar-news").classList.toggle("hidden", view !== "news");
     if ($("sidebar-learn")) $("sidebar-learn").classList.toggle("hidden", view !== "learn");
+    if ($("sidebar-predict")) $("sidebar-predict").classList.toggle("hidden", view !== "predict");
     if ($("sidebar-alerts")) $("sidebar-alerts").classList.toggle("hidden", view !== "alerts");
     $("nav-tab-screener").classList.toggle("active", view === "screener");
     $("nav-tab-signals").classList.toggle("active", view === "signals");
@@ -614,10 +625,12 @@
     if ($("nav-tab-events")) $("nav-tab-events").classList.toggle("active", view === "events");
     if ($("nav-tab-news")) $("nav-tab-news").classList.toggle("active", view === "news");
     if ($("nav-tab-learn")) $("nav-tab-learn").classList.toggle("active", view === "learn");
+    if ($("nav-tab-predict")) $("nav-tab-predict").classList.toggle("active", view === "predict");
     if ($("nav-tab-alerts")) $("nav-tab-alerts").classList.toggle("active", view === "alerts");
     if (view === "events" && !state.eventsLoaded) loadCorporateEvents(false);
     if (view === "news" && !state.newsLoaded) loadMarketNews(false);
     if (view === "learn") renderLearnView();
+    if (view === "predict") renderPredictComparison();
     if (window.location.hash !== "#" + view) {
       history.replaceState(null, "", "#" + view);
     }
@@ -1303,6 +1316,7 @@
       renderMetadata();
       applyFilters();
       computeAllSignals();
+      computeAllPredictions();
       applyFiiFilters();
       applyPledgeFilters();
       applyUnpledgeFilters();
@@ -1496,7 +1510,8 @@
 
     const badge = $("nav-alert-badge");
     if (badge) {
-      badge.textContent = triggered.length > 0 ? `${triggered.length} Hit` : String(state.alerts.length);
+      badge.textContent = triggered.length > 0 ? String(triggered.length) : String(state.alerts.length);
+      badge.title = triggered.length > 0 ? `${triggered.length} Triggered Alerts` : `${state.alerts.length} Watchlist Alerts`;
       badge.className = `tab-badge ${triggered.length > 0 ? "badge-trig" : (state.alerts.length ? "badge-watch" : "")}`;
     }
 
@@ -2867,7 +2882,8 @@
 
     // Primary view tabs & Buy/Sell Signals controls
     $("nav-tab-screener").addEventListener("click", () => switchView("screener"));
-    $("nav-tab-signals").addEventListener("click", () => switchView("signals"));
+    if ($("nav-tab-signals")) $("nav-tab-signals").addEventListener("click", () => switchView("signals"));
+    if ($("nav-tab-predict")) $("nav-tab-predict").addEventListener("click", () => switchView("predict"));
     if ($("nav-tab-fii")) $("nav-tab-fii").addEventListener("click", () => switchView("fii"));
     if ($("nav-tab-pledge")) $("nav-tab-pledge").addEventListener("click", () => switchView("pledge"));
     if ($("nav-tab-unpledge")) $("nav-tab-unpledge").addEventListener("click", () => switchView("unpledge"));
@@ -3257,8 +3273,91 @@
       switchView("unpledge");
     });
 
+    // Comparative Buy/Sell Stock Prediction Controls
+    let predTimer = null;
+    if ($("pred-search")) $("pred-search").addEventListener("input", () => {
+      clearTimeout(predTimer);
+      predTimer = setTimeout(applyPredictFilters, 150);
+    });
+    if ($("pred-compare-b")) $("pred-compare-b").addEventListener("input", () => {
+      clearTimeout(predTimer);
+      predTimer = setTimeout(renderPredictComparison, 150);
+    });
+    ["pred-action", "pred-exchange", "pred-sector", "pred-mcap"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("change", applyPredictFilters);
+    });
+    ["pred-min-beats", "pred-max-pledge", "pred-min-inst", "pred-min-roce", "pred-price-min", "pred-price-max"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("input", () => {
+        clearTimeout(predTimer);
+        predTimer = setTimeout(applyPredictFilters, 150);
+      });
+    });
+    ["pred-card-buy", "pred-card-hold", "pred-card-sell"].forEach((cid) => {
+      if ($(cid)) $(cid).addEventListener("click", () => {
+        const act = $(cid).getAttribute("data-pred-act");
+        if ($("pred-action")) $("pred-action").value = $("pred-action").value === act ? "ALL" : act;
+        applyPredictFilters();
+      });
+    });
+    if ($("pred-btn-topbuy")) $("pred-btn-topbuy").addEventListener("click", () => {
+      const topB = state.predictFiltered.find((x) => x.predAction === "STRONG BUY" || x.predAction === "BUY") || state.predictFiltered[0];
+      if (topB) {
+        state.predSelectedId = topB.id;
+        renderPredictComparison();
+      }
+    });
+    if ($("pred-btn-topsell")) $("pred-btn-topsell").addEventListener("click", () => {
+      const sells = state.predictFiltered.filter((x) => x.predAction === "STRONG SELL" || x.predAction === "SELL").sort((a, b) => a.predScore - b.predScore);
+      const topS = sells[0] || state.predictFiltered[state.predictFiltered.length - 1];
+      if (topS) {
+        state.predSelectedId = topS.id;
+        renderPredictComparison();
+      }
+    });
+    if ($("pred-btn-drawer")) $("pred-btn-drawer").addEventListener("click", () => {
+      const co = state.all.find((x) => x.id === state.predSelectedId);
+      if (co) openCompanyDrawer(co);
+    });
+    if ($("btn-reset-predict")) $("btn-reset-predict").addEventListener("click", () => {
+      if ($("pred-search")) $("pred-search").value = "";
+      if ($("pred-compare-b")) $("pred-compare-b").value = "";
+      if ($("pred-action")) $("pred-action").value = "ALL";
+      if ($("pred-exchange")) $("pred-exchange").value = "ALL";
+      if ($("pred-sector")) $("pred-sector").value = "ALL";
+      if ($("pred-mcap")) $("pred-mcap").value = "GT500";
+      ["pred-min-beats", "pred-max-pledge", "pred-min-inst", "pred-min-roce", "pred-price-min", "pred-price-max"].forEach((id) => {
+        if ($(id)) $(id).value = "";
+      });
+      state.predSortKey = "predScore";
+      state.predSortDir = "desc";
+      applyPredictFilters();
+    });
+    if ($("btn-export-predict")) $("btn-export-predict").addEventListener("click", exportPredictionsCsv);
+    document.querySelectorAll("#predict-table thead th[data-pred-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.getAttribute("data-pred-sort");
+        if (state.predSortKey === key) state.predSortDir = state.predSortDir === "desc" ? "asc" : "desc";
+        else {
+          state.predSortKey = key;
+          state.predSortDir = (key === "primarySymbol" || key === "predAction" || key === "debtToEquity" || key === "peRatio" || key === "promoterPledgedOfHoldingPct") ? "asc" : "desc";
+        }
+        sortPredictions();
+        state.predPage = 1;
+        renderPredictTable();
+      });
+    });
+    if ($("pred-page-size")) $("pred-page-size").addEventListener("change", (e) => {
+      state.predPageSize = Number(e.target.value) || 50;
+      state.predPage = 1;
+      renderPredictTable();
+    });
+    if ($("btn-pred-prev")) $("btn-pred-prev").addEventListener("click", () => { if (state.predPage > 1) { state.predPage--; renderPredictTable(); } });
+    if ($("btn-pred-next")) $("btn-pred-next").addEventListener("click", () => { state.predPage++; renderPredictTable(); });
+
     if (window.location.hash === "#signals") {
       switchView("signals");
+    } else if (window.location.hash === "#predict") {
+      switchView("predict");
     } else if (window.location.hash === "#fii") {
       switchView("fii");
     } else if (window.location.hash === "#pledge") {
@@ -3918,6 +4017,583 @@
         }
       });
     });
+  }
+
+  // =========================================================================
+  // ALL-INDICATOR COMPARATIVE STOCK PREDICTION ENGINE (WHY BUY / WHY SELL)
+  // =========================================================================
+  const numOrNull = (id) => readNumericInput(id);
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  function matchExchangeFilter(c, ex) {
+    if (!ex || ex === "ALL") return true;
+    if (ex === "NSE_ANY") return Boolean(c.nseSymbol);
+    if (ex === "BSE_ANY") return Boolean(c.bseCode || c.bseSymbol);
+    if (ex === "DUAL") return c.exchange === "NSE & BSE";
+    return c.exchange === ex;
+  }
+  function matchMcapFilter(c, tier) {
+    if (!tier || tier === "ALL") return true;
+    const mc = c.marketCapCr;
+    if (mc == null) return false;
+    if (tier === "GT500") return mc >= 500;
+    if (tier === "LARGE") return mc > 20000;
+    if (tier === "MID") return mc >= 5000 && mc <= 20000;
+    if (tier === "SMALL") return mc >= 500 && mc < 5000;
+    return true;
+  }
+
+  function calcMedian(arr) {
+    if (!arr || !arr.length) return null;
+    const s = [...arr].sort((a, b) => a - b);
+    const mid = Math.floor(s.length / 2);
+    return s.length % 2 !== 0 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+  }
+
+  const PRED_METRIC_KEYS = [
+    "roce", "roe", "revenueGrowth1Y", "netProfitGrowth1Y", "opmEbitdaPct",
+    "freeCashFlowCr", "peRatio", "pbRatio", "debtToEquity",
+    "promoterHoldingPct", "promoterPledgedOfHoldingPct", "unpledgedPromoterPct",
+    "fiiHoldingPct", "diiHoldingPct", "instChange3MPct", "eps", "signalScore"
+  ];
+
+  function computeSectorMedians() {
+    const bySec = {};
+    const allBuckets = {};
+    PRED_METRIC_KEYS.forEach((k) => { allBuckets[k] = []; });
+
+    for (const c of state.all) {
+      const sec = c.sector || "Other";
+      if (!bySec[sec]) {
+        bySec[sec] = {};
+        PRED_METRIC_KEYS.forEach((k) => { bySec[sec][k] = []; });
+      }
+      for (const k of PRED_METRIC_KEYS) {
+        const v = c[k];
+        if (v == null || !isFinite(v)) continue;
+        if ((k === "peRatio" || k === "pbRatio") && v <= 0) continue;
+        bySec[sec][k].push(v);
+        allBuckets[k].push(v);
+      }
+    }
+
+    const secMed = {};
+    Object.keys(bySec).forEach((sec) => {
+      secMed[sec] = {};
+      PRED_METRIC_KEYS.forEach((k) => {
+        secMed[sec][k] = bySec[sec][k].length >= 3 ? calcMedian(bySec[sec][k]) : calcMedian(allBuckets[k]);
+      });
+    });
+    const mktMed = {};
+    PRED_METRIC_KEYS.forEach((k) => { mktMed[k] = calcMedian(allBuckets[k]); });
+    state.sectorMedians = secMed;
+    state.marketMedians = mktMed;
+  }
+
+  function buildCompanyComparison(c) {
+    const secMed = state.sectorMedians[c.sector || "Other"] || state.marketMedians || {};
+    const isFin = /financ|bank|insurance|nbfc/i.test(c.sector || "");
+    const checks = [];
+
+    const addCheck = (key, label, val, med, fmtVal, benchText, higherBetter, targetOk, targetBad, buyNote, sellNote, sectorBeatCompare = true) => {
+      if (val == null || !isFinite(val)) {
+        checks.push({ key, label, val: null, med, valTxt: "—", medTxt: med != null ? fmtVal(med) : "—", benchText, status: "NA", beatsSector: false, note: "Metric not reported for this company." });
+        return;
+      }
+      let beats = false;
+      if (sectorBeatCompare && med != null && isFinite(med)) {
+        beats = higherBetter ? val > med : val < med;
+      }
+      let status = "WARN";
+      if (higherBetter) {
+        if (val >= targetOk || (sectorBeatCompare && med != null && val >= med && val > 0)) status = "PASS";
+        if (targetBad != null && val <= targetBad) status = "FAIL";
+        else if (status !== "PASS" && sectorBeatCompare && med != null && val < med * 0.75) status = "FAIL";
+      } else {
+        if (val <= targetOk && (med == null || !sectorBeatCompare || val <= med * 1.15)) status = "PASS";
+        if (targetBad != null && val >= targetBad) status = "FAIL";
+        else if (status !== "PASS" && sectorBeatCompare && med != null && val > med * 1.55) status = "FAIL";
+      }
+      const note = status === "PASS" ? buyNote(val, med) : (status === "FAIL" ? sellNote(val, med) : `Near sector median (${med != null ? fmtVal(med) : "N/A"}) — monitor trend.`);
+      checks.push({
+        key, label, val, med,
+        valTxt: fmtVal(val),
+        medTxt: med != null ? fmtVal(med) : "—",
+        benchText,
+        status,
+        beatsSector: beats,
+        note
+      });
+    };
+
+    const pct1 = (v) => `${v >= 0 ? "+" : ""}${fmtNum(v, 1)}%`;
+    const pctPlain = (v) => `${fmtNum(v, 1)}%`;
+    const x1 = (v) => `${fmtNum(v, 1)}x`;
+    const num2 = (v) => fmtNum(v, 2);
+    const inr2 = (v) => `₹${fmtNum(v, 2)}`;
+
+    addCheck("roce", "ROCE % (Capital Efficiency)", c.roce, secMed.roce, pctPlain, "≥ 18% & > Sec Med", true, 18, 8,
+      (v, m) => `High capital efficiency (${pctPlain(v)}) outperforms sector median (${m != null ? pctPlain(m) : "—"}).`,
+      (v, m) => `Weak return on capital (${pctPlain(v)}) trails sector median (${m != null ? pctPlain(m) : "—"}) — value destruction risk.`
+    );
+    addCheck("roe", "ROE % (Shareholder Return)", c.roe, secMed.roe, pctPlain, "≥ 15% & > Sec Med", true, 15, 6,
+      (v, m) => `Strong equity compounding at ${pctPlain(v)} vs sector median ${m != null ? pctPlain(m) : "—"}.`,
+      (v, m) => `Sub-par ROE (${pctPlain(v)}) lags sector benchmark (${m != null ? pctPlain(m) : "—"}) and FD yields.`
+    );
+    addCheck("revenueGrowth1Y", "Revenue Growth 1Y", c.revenueGrowth1Y, secMed.revenueGrowth1Y, pct1, "≥ 12% & > Sec Med", true, 12, -2,
+      (v, m) => `Healthy top-line expansion (${pct1(v)}) beating peers (${m != null ? pct1(m) : "—"}).`,
+      (v, m) => `Shrinking/stagnant sales (${pct1(v)}) vs sector (${m != null ? pct1(m) : "—"}) signals demand pressure.`
+    );
+    addCheck("netProfitGrowth1Y", "Net Profit (PAT) Growth 1Y", c.netProfitGrowth1Y, secMed.netProfitGrowth1Y, pct1, "≥ 15% & > Sec Med", true, 15, -5,
+      (v, m) => `Strong bottom-line momentum (${pct1(v)}) ahead of peers (${m != null ? pct1(m) : "—"}).`,
+      (v, m) => `Profit contraction (${pct1(v)}) weakens earnings visibility vs sector (${m != null ? pct1(m) : "—"}).`
+    );
+    addCheck("opmEbitdaPct", "OPM / EBITDA Margin %", c.opmEbitdaPct, secMed.opmEbitdaPct, pctPlain, "≥ 15% & > Sec Med", true, 15, 4,
+      (v, m) => `Superior pricing power (${pctPlain(v)}) beats sector margin (${m != null ? pctPlain(m) : "—"}).`,
+      (v, m) => `Thin/negative operating margin (${pctPlain(v)}) leaves little buffer against cost inflation.`
+    );
+    addCheck("freeCashFlowCr", "Free Cash Flow (FCF Cr)", c.freeCashFlowCr, secMed.freeCashFlowCr, fmtCr, "> ₹0 & > Sec Med", true, 50, -50,
+      (v, m) => `Generates real cash surplus (${fmtCr(v)}) vs sector median ${m != null ? fmtCr(m) : "—"}.`,
+      (v) => `Negative FCF (${fmtCr(v)}) means business burns cash beyond operating inflows.`
+    );
+
+    // P/E check (special guard for negative/unprofitable EPS)
+    if (c.eps != null && c.eps <= 0) {
+      checks.push({
+        key: "peRatio", label: "P/E Valuation Ratio", val: c.peRatio, med: secMed.peRatio,
+        valTxt: c.peRatio != null ? x1(c.peRatio) : "Loss", medTxt: secMed.peRatio != null ? x1(secMed.peRatio) : "—",
+        benchText: "Positive & ≤ Sec Med", status: "FAIL", beatsSector: false,
+        note: `Loss-making TTM EPS (${inr2(c.eps)}) prevents valuation support — speculative risk.`
+      });
+    } else {
+      addCheck("peRatio", "P/E Valuation Ratio", c.peRatio, secMed.peRatio, x1, "≤ 28x & ≤ Sec Med", false, 28, 60,
+        (v, m) => `Reasonable valuation (${x1(v)}) vs sector median (${m != null ? x1(m) : "—"}) offers margin of safety.`,
+        (v, m) => `Expensive P/E (${x1(v)}) trades steeply above sector median (${m != null ? x1(m) : "—"}) — de-rating risk.`
+      );
+    }
+
+    addCheck("pbRatio", "P/B Valuation Ratio", c.pbRatio, secMed.pbRatio, x1, "≤ 4.5x & ≤ Sec Med", false, 4.5, 11,
+      (v, m) => `Reasonable Price-to-Book (${x1(v)}) relative to peers (${m != null ? x1(m) : "—"}).`,
+      (v, m) => `Stretched Book multiple (${x1(v)}) compared with sector (${m != null ? x1(m) : "—"}).`
+    );
+
+    if (isFin) {
+      checks.push({
+        key: "debtToEquity", label: "Debt-to-Equity (D/E)", val: c.debtToEquity, med: secMed.debtToEquity,
+        valTxt: c.debtToEquity != null ? num2(c.debtToEquity) : "—", medTxt: secMed.debtToEquity != null ? num2(secMed.debtToEquity) : "—",
+        benchText: "Bank/NBFC (Leverage Exempt)", status: "PASS", beatsSector: false,
+        note: "Financials use deposits/borrowings as raw material; evaluate ROE & P/B instead."
+      });
+    } else {
+      addCheck("debtToEquity", "Debt-to-Equity (D/E)", c.debtToEquity, secMed.debtToEquity, num2, "≤ 0.50 (Low Debt)", false, 0.5, 1.35,
+        (v) => `Conservative balance sheet (D/E ${num2(v)}) protects downside in high-rate cycles.`,
+        (v) => `Elevated debt burden (D/E ${num2(v)}) strains interest coverage and equity upside.`
+      );
+    }
+
+    addCheck("eps", "EPS (TTM ₹)", c.eps, secMed.eps, inr2, "> ₹0 & > Sec Med", true, 5, 0,
+      (v) => `Positive earning power per share (${inr2(v)}) backs intrinsic value.`,
+      (v) => `Negative/zero EPS (${inr2(v)}) undermines equity value.`
+    );
+    addCheck("promoterHoldingPct", "Promoter Skin (%)", c.promoterHoldingPct, secMed.promoterHoldingPct, pctPlain, "≥ 45% Aligned", true, 45, 20,
+      (v) => `High promoter ownership (${pctPlain(v)}) aligns insiders with minority investors.`,
+      (v) => `Low promoter holding (${pctPlain(v)}) limits insider alignment.`
+    );
+    addCheck("promoterPledgedOfHoldingPct", "Promoter Pledged %", c.promoterPledgedOfHoldingPct, secMed.promoterPledgedOfHoldingPct, pctPlain, "≤ 5% Clean (0% Ideal)", false, 5, 25,
+      (v) => `Minimal/zero promoter pledge (${pctPlain(v)}) eliminates forced margin-call risk.`,
+      (v) => `Heavy promoter pledging (${pctPlain(v)}) exposes shareholders to forced lender liquidation.`,
+      false
+    );
+    addCheck("unpledgedPromoterPct", "Unpledged Equity (%)", c.unpledgedPromoterPct, secMed.unpledgedPromoterPct, pctPlain, "≥ 40% Clean Skin", true, 40, 15,
+      (v) => `Strong unencumbered promoter stake (${pctPlain(v)} of company equity).`,
+      (v) => `Low clean unpledged promoter equity (${pctPlain(v)}).`
+    );
+    addCheck("instChange3MPct", "FII + DII 3M Flow Δ", c.instChange3MPct, secMed.instChange3MPct, pct1, "> 0% Accumulation", true, 0.15, -1.5,
+      (v) => `Institutional smart money accumulating (${pct1(v)} in 3M; FII ${fmtNum(c.fiiHoldingPct, 1)}% + DII ${fmtNum(c.diiHoldingPct, 1)}%).`,
+      (v) => `Institutional distribution (${pct1(v)} 3M reduction by FII+DII) signals waning conviction.`
+    );
+    addCheck("signalScore", "5-Pillar Fundamental Score", c.signalScore, secMed.signalScore, (v) => `${Math.round(v)}/100`, "≥ 65 Strong | < 42 Weak", true, 65, 40,
+      (v, m) => `High multi-pillar score (${Math.round(v)}/100) outperforms sector median (${m != null ? Math.round(m) : "—"}).`,
+      (v, m) => `Weak composite pillar score (${Math.round(v)}/100) reflects multi-factor fundamental lag.`
+    );
+
+    const validChecks = checks.filter((x) => x.status !== "NA");
+    const passCount = validChecks.filter((x) => x.status === "PASS").length;
+    const warnCount = validChecks.filter((x) => x.status === "WARN").length;
+    const failCount = validChecks.filter((x) => x.status === "FAIL").length;
+    const secEval = validChecks.filter((x) => x.med != null && x.key !== "promoterPledgedOfHoldingPct");
+    const secBeats = secEval.filter((x) => x.beatsSector).length;
+    const sectorBeatPct = secEval.length ? Math.round((secBeats / secEval.length) * 100) : 0;
+
+    // Composite All-Indicator Prediction Score (0-100)
+    const sigNorm = c.signalScore != null ? c.signalScore : 50;
+    const passNorm = validChecks.length ? (passCount / validChecks.length) * 100 : 50;
+    const failPenalty = failCount * 3.5;
+    let flowBonus = 0;
+    if (c.instChange3MPct != null) flowBonus += clamp(c.instChange3MPct * 2.5, -6, 6);
+    if (c.promoterPledgedOfHoldingPct != null && c.promoterPledgedOfHoldingPct >= 25) flowBonus -= 7;
+    if (c.promoterPledgedOfHoldingPct != null && c.promoterPledgedOfHoldingPct === 0 && (c.unpledgedPromoterPct || 0) >= 40) flowBonus += 3;
+
+    const rawScore = 0.50 * sigNorm + 0.30 * passNorm + 0.20 * sectorBeatPct + flowBonus - failPenalty;
+    const predScore = Math.round(clamp(rawScore, 0, 100));
+
+    let predAction = "INSUFFICIENT DATA";
+    if (validChecks.length >= 6) {
+      if (predScore >= 73 && failCount <= 2) predAction = "STRONG BUY";
+      else if (predScore >= 59 && failCount <= 4) predAction = "BUY";
+      else if (predScore >= 44) predAction = "HOLD";
+      else if (predScore >= 31) predAction = "SELL";
+      else predAction = "STRONG SELL";
+    }
+
+    const buyReasons = validChecks.filter((x) => x.status === "PASS").map((x) => x.note);
+    const sellReasons = validChecks.filter((x) => x.status === "FAIL").map((x) => x.note);
+    if (!sellReasons.length && warnCount > 0) {
+      sellReasons.push(...validChecks.filter((x) => x.status === "WARN").slice(0, 2).map((x) => `${x.label}: ${x.note}`));
+    }
+    if (!buyReasons.length) {
+      buyReasons.push("Limited fundamental strengths detected relative to sector median and target benchmarks.");
+    }
+    if (!sellReasons.length) {
+      sellReasons.push("No major fundamental or governance red flags flagged across tracked indicators.");
+    }
+
+    const summaryText = (predAction === "STRONG BUY" || predAction === "BUY")
+      ? `BUY Edge (${secBeats}/${secEval.length} beat sec): ${buyReasons.slice(0, 2).join(" ")}`
+      : ((predAction === "SELL" || predAction === "STRONG SELL")
+        ? `SELL Risk (${failCount} fails): ${sellReasons.slice(0, 2).join(" ")}`
+        : `Balanced (${passCount} pass / ${failCount} fail): Watch triggers vs sector.`);
+
+    return {
+      ...c,
+      predScore,
+      predAction,
+      passCount,
+      warnCount,
+      failCount,
+      secBeats,
+      secTotal: secEval.length,
+      sectorBeatPct,
+      checks,
+      buyReasons,
+      sellReasons,
+      summaryText,
+      sectorRank: 0,
+      sectorCount: 0
+    };
+  }
+
+  function computeAllPredictions() {
+    computeSectorMedians();
+    const list = state.all.map(buildCompanyComparison);
+    // Assign intra-sector rank by predScore
+    const bySec = {};
+    list.forEach((x) => {
+      const s = x.sector || "Other";
+      if (!bySec[s]) bySec[s] = [];
+      bySec[s].push(x);
+    });
+    Object.values(bySec).forEach((arr) => {
+      arr.sort((a, b) => b.predScore - a.predScore);
+      arr.forEach((item, idx) => {
+        item.sectorRank = idx + 1;
+        item.sectorCount = arr.length;
+      });
+    });
+    state.predictAll = list;
+    applyPredictFilters();
+  }
+
+  function applyPredictFilters() {
+    if (!state.predictAll.length) return;
+    const q = ($("pred-search") ? $("pred-search").value : "").trim().toLowerCase();
+    const act = $("pred-action") ? $("pred-action").value : "ALL";
+    const ex = $("pred-exchange") ? $("pred-exchange").value : "ALL";
+    const sec = $("pred-sector") ? $("pred-sector").value : "ALL";
+    const mcap = $("pred-mcap") ? $("pred-mcap").value : "GT500";
+    const minBeats = numOrNull("pred-min-beats");
+    const maxPledge = numOrNull("pred-max-pledge");
+    const minInst = numOrNull("pred-min-inst");
+    const minRoce = numOrNull("pred-min-roce");
+    const pMin = numOrNull("pred-price-min");
+    const pMax = numOrNull("pred-price-max");
+
+    state.predictFiltered = state.predictAll.filter((c) => {
+      if (act === "BUY_ALL" && c.predAction !== "STRONG BUY" && c.predAction !== "BUY") return false;
+      else if (act === "SELL_ALL" && c.predAction !== "STRONG SELL" && c.predAction !== "SELL") return false;
+      else if (act !== "ALL" && act !== "BUY_ALL" && act !== "SELL_ALL" && c.predAction !== act) return false;
+      if (!matchExchangeFilter(c, ex)) return false;
+      if (sec !== "ALL" && c.sector !== sec) return false;
+      if (!matchMcapFilter(c, mcap)) return false;
+      if (minBeats != null && c.secBeats < minBeats) return false;
+      if (maxPledge != null && (c.promoterPledgedOfHoldingPct == null || c.promoterPledgedOfHoldingPct > maxPledge)) return false;
+      if (minInst != null && (c.instChange3MPct == null || c.instChange3MPct < minInst)) return false;
+      if (minRoce != null && (c.roce == null || c.roce < minRoce)) return false;
+      if (pMin != null && (c.price == null || c.price < pMin)) return false;
+      if (pMax != null && (c.price == null || c.price > pMax)) return false;
+      if (q) {
+        const hay = `${c.primarySymbol} ${c.nseSymbol} ${c.bseSymbol} ${c.name} ${c.sector} ${c.predAction}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const buyCnt = state.predictFiltered.filter((x) => x.predAction === "STRONG BUY" || x.predAction === "BUY").length;
+    const holdCnt = state.predictFiltered.filter((x) => x.predAction === "HOLD").length;
+    const sellCnt = state.predictFiltered.filter((x) => x.predAction === "SELL" || x.predAction === "STRONG SELL").length;
+    const beatList = state.predictFiltered.filter((x) => x.secTotal > 0);
+    const avgBeat = beatList.length ? Math.round(beatList.reduce((a, b) => a + b.sectorBeatPct, 0) / beatList.length) : 0;
+
+    if ($("pred-kpi-total")) $("pred-kpi-total").textContent = fmtInt(state.predictFiltered.length);
+    if ($("pred-kpi-buy")) $("pred-kpi-buy").textContent = fmtInt(buyCnt);
+    if ($("pred-kpi-hold")) $("pred-kpi-hold").textContent = fmtInt(holdCnt);
+    if ($("pred-kpi-sell")) $("pred-kpi-sell").textContent = fmtInt(sellCnt);
+    if ($("pred-kpi-beat")) $("pred-kpi-beat").textContent = `${avgBeat}%`;
+
+    sortPredictions();
+    if (!state.predSelectedId || !state.predictFiltered.some((x) => x.id === state.predSelectedId)) {
+      const def = state.predictFiltered.find((x) => x.predAction === "STRONG BUY" || x.predAction === "BUY") || state.predictFiltered[0];
+      state.predSelectedId = def ? def.id : null;
+    }
+    state.predPage = 1;
+    renderPredictSpotlights();
+    renderPredictComparison();
+    renderPredictTable();
+  }
+
+  function sortPredictions() {
+    const key = state.predSortKey;
+    const dir = state.predSortDir === "asc" ? 1 : -1;
+    state.predictFiltered.sort((a, b) => {
+      const va = a[key];
+      const vb = b[key];
+      if (va == null && vb == null) return 0;
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (typeof va === "number" && typeof vb === "number") return (va - vb) * dir;
+      return String(va).localeCompare(String(vb)) * dir;
+    });
+  }
+
+  function predBadgeClass(act) {
+    if (act === "STRONG BUY") return "sig-pill-strong-buy";
+    if (act === "BUY") return "sig-pill-buy";
+    if (act === "HOLD") return "sig-pill-hold";
+    if (act === "SELL") return "sig-pill-reduce";
+    if (act === "STRONG SELL") return "sig-pill-strong-sell";
+    return "sig-pill-na";
+  }
+
+  function renderPredictSpotlights() {
+    const buyEl = $("pred-top-buys");
+    const sellEl = $("pred-top-sells");
+    if (!buyEl || !sellEl) return;
+
+    const topBuys = [...state.predictFiltered]
+      .filter((x) => x.predAction === "STRONG BUY" || x.predAction === "BUY")
+      .sort((a, b) => b.predScore - a.predScore || b.sectorBeatPct - a.sectorBeatPct)
+      .slice(0, 5);
+    const topSells = [...state.predictFiltered]
+      .filter((x) => x.predAction === "STRONG SELL" || x.predAction === "SELL")
+      .sort((a, b) => a.predScore - b.predScore || b.failCount - a.failCount)
+      .slice(0, 5);
+
+    const mkCard = (c, isBuy) => `
+      <div class="conv-item ${isBuy ? "conv-buy" : "conv-sell"}" data-pred-pick="${escapeHtml(c.id)}">
+        <div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong>${escapeHtml(c.primarySymbol)}</strong>
+            <span class="muted">${escapeHtml(c.name)}</span>
+            <span class="badge badge-nse">#${c.sectorRank} ${escapeHtml(c.sector || "")}</span>
+          </div>
+          <div class="muted" style="margin-top:2px;">
+            ${c.price != null ? "₹" + fmtNum(c.price, 2) : "—"} · Beat ${c.secBeats}/${c.secTotal} sec · Pass ${c.passCount} / Fail ${c.failCount} · ${escapeHtml((isBuy ? c.buyReasons[0] : c.sellReasons[0]) || "")}
+          </div>
+        </div>
+        <div style="text-align:right;white-space:nowrap;">
+          <div class="sig-pill ${predBadgeClass(c.predAction)}">${escapeHtml(c.predAction)}</div>
+          <div style="font-size:11px;font-weight:700;margin-top:3px;">${c.predScore}/100</div>
+        </div>
+      </div>`;
+
+    buyEl.innerHTML = topBuys.length ? topBuys.map((c) => mkCard(c, true)).join("") : '<div class="muted">No Buy predictions match current filters.</div>';
+    sellEl.innerHTML = topSells.length ? topSells.map((c) => mkCard(c, false)).join("") : '<div class="muted">No Sell alerts match current filters.</div>';
+
+    [buyEl, sellEl].forEach((wrap) => {
+      wrap.querySelectorAll("[data-pred-pick]").forEach((el) => {
+        el.addEventListener("click", () => {
+          state.predSelectedId = el.getAttribute("data-pred-pick");
+          renderPredictComparison();
+          $("pred-compare-panel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        });
+      });
+    });
+  }
+
+  function renderPredictComparison() {
+    if (!state.predictAll.length || !$("pred-matrix-body")) return;
+    const stockA = state.predictAll.find((x) => x.id === state.predSelectedId)
+      || state.predictFiltered[0]
+      || state.predictAll[0];
+    if (!stockA) return;
+    state.predSelectedId = stockA.id;
+
+    // Resolve optional Peer Stock B (user typed symbol or Auto: #1 leader in same sector, or #2 if A is #1)
+    const peerQ = ($("pred-compare-b") ? $("pred-compare-b").value : "").trim().toUpperCase();
+    let stockB = null;
+    if (peerQ) {
+      stockB = state.predictAll.find((x) => x.primarySymbol.toUpperCase() === peerQ || (x.nseSymbol && x.nseSymbol.toUpperCase() === peerQ) || (x.bseCode && String(x.bseCode) === peerQ))
+        || state.predictAll.find((x) => x.name.toUpperCase().includes(peerQ));
+    }
+    if (!stockB || stockB.id === stockA.id) {
+      const peers = state.predictAll.filter((x) => x.sector === stockA.sector && x.id !== stockA.id && (x.marketCapCr || 0) >= 500).sort((a, b) => b.predScore - a.predScore);
+      stockB = peers[0] || state.predictAll.find((x) => x.id !== stockA.id);
+    }
+
+    $("pred-focus-title").textContent = `${stockA.primarySymbol} — ${stockA.name}`;
+    $("pred-focus-badge").textContent = `${stockA.predAction} (${stockA.predScore}/100)`;
+    $("pred-focus-badge").className = `sig-pill ${predBadgeClass(stockA.predAction)}`;
+    $("pred-focus-rank").textContent = `#${stockA.sectorRank} of ${stockA.sectorCount} in ${stockA.sector || "Sector"} · Beats ${stockA.secBeats}/${stockA.secTotal} Sec Medians`;
+    $("pred-focus-meta").textContent = `Price: ${stockA.price != null ? "₹" + fmtNum(stockA.price, 2) : "—"} (${stockA.changePct != null ? (stockA.changePct >= 0 ? "+" : "") + fmtNum(stockA.changePct, 2) + "%" : "—"}) · MCap: ${fmtCr(stockA.marketCapCr)} · Pass ${stockA.passCount} / Warn ${stockA.warnCount} / Fail ${stockA.failCount}`;
+
+    $("pred-why-buy").innerHTML = stockA.buyReasons.slice(0, 5).map((r) => `<li>${escapeHtml(r)}</li>`).join("");
+    $("pred-why-sell").innerHTML = stockA.sellReasons.slice(0, 5).map((r) => `<li>${escapeHtml(r)}</li>`).join("");
+
+    $("pred-col-stocka").textContent = `${stockA.primarySymbol} (Stock A)`;
+    $("pred-col-stockb").textContent = stockB ? `${stockB.primarySymbol} (${peerQ ? "Compare B" : "Sector Top Peer"})` : "Peer Stock B";
+
+    const bMap = new Map();
+    if (stockB) stockB.checks.forEach((chk) => bMap.set(chk.key, chk));
+
+    const headerRows = [
+      {
+        label: "Live Price & 1D Move",
+        aVal: stockA.price != null ? `₹${fmtNum(stockA.price, 2)} (${stockA.changePct != null ? (stockA.changePct >= 0 ? "+" : "") + fmtNum(stockA.changePct, 2) + "%" : "—"})` : "—",
+        bVal: stockB && stockB.price != null ? `₹${fmtNum(stockB.price, 2)}` : "—",
+        medTxt: "—", bench: "Liquidity & Trend", status: "WARN", statusLbl: "MARKET", note: "Current traded NSE/BSE price anchor for valuation multiples."
+      },
+      {
+        label: "Market Cap Tier",
+        aVal: fmtCr(stockA.marketCapCr),
+        bVal: stockB ? fmtCr(stockB.marketCapCr) : "—",
+        medTxt: "≥ ₹500 Cr", bench: "≥ ₹500 Cr Liquid",
+        status: (stockA.marketCapCr || 0) >= 500 ? "PASS" : "WARN",
+        statusLbl: (stockA.marketCapCr || 0) >= 20000 ? "LARGE CAP" : ((stockA.marketCapCr || 0) >= 5000 ? "MID CAP" : ((stockA.marketCapCr || 0) >= 500 ? "SMALL CAP" : "MICRO CAP")),
+        note: (stockA.marketCapCr || 0) >= 500 ? "Institutional liquidity tier supports clean entry/exit." : "Small/Micro-cap size requires strict liquidity caution."
+      }
+    ];
+
+    const hHtml = headerRows.map((hr) => `
+      <tr>
+        <td><strong>${escapeHtml(hr.label)}</strong></td>
+        <td class="num"><strong>${escapeHtml(hr.aVal)}</strong></td>
+        <td class="num muted">${escapeHtml(hr.bVal)}</td>
+        <td class="num muted">${escapeHtml(hr.medTxt)}</td>
+        <td class="num muted">${escapeHtml(hr.bench)}</td>
+        <td><span class="${hr.status === "PASS" ? "pred-status-pass" : "pred-status-warn"}">${escapeHtml(hr.statusLbl)}</span></td>
+        <td style="white-space:normal;min-width:220px;line-height:1.35;" class="muted">${escapeHtml(hr.note)}</td>
+      </tr>`).join("");
+
+    const cHtml = stockA.checks.map((chk) => {
+      const bChk = bMap.get(chk.key);
+      const cls = chk.status === "PASS" ? "pred-status-pass" : (chk.status === "FAIL" ? "pred-status-fail" : "pred-status-warn");
+      const stLabel = chk.status === "PASS" ? (chk.beatsSector ? "PASS · BEATS SEC" : "PASS") : (chk.status === "FAIL" ? "FAIL / SELL RISK" : (chk.status === "NA" ? "N/A" : "NEUTRAL / WATCH"));
+      return `
+        <tr>
+          <td><strong>${escapeHtml(chk.label)}</strong></td>
+          <td class="num"><strong>${escapeHtml(chk.valTxt)}</strong></td>
+          <td class="num">${bChk ? escapeHtml(bChk.valTxt) : "—"}</td>
+          <td class="num muted">${escapeHtml(chk.medTxt)}</td>
+          <td class="num muted">${escapeHtml(chk.benchText)}</td>
+          <td><span class="${cls}">${escapeHtml(stLabel)}</span></td>
+          <td style="white-space:normal;min-width:240px;line-height:1.35;">${escapeHtml(chk.note)}</td>
+        </tr>`;
+    }).join("");
+
+    $("pred-matrix-body").innerHTML = hHtml + cHtml;
+  }
+
+  function renderPredictTable() {
+    const body = $("predict-table-body");
+    if (!body) return;
+    const total = state.predictFiltered.length;
+    const totalPages = Math.max(1, Math.ceil(total / state.predPageSize));
+    if (state.predPage > totalPages) state.predPage = totalPages;
+    const start = (state.predPage - 1) * state.predPageSize;
+    const slice = state.predictFiltered.slice(start, start + state.predPageSize);
+
+    $("pred-range-info").textContent = total ? `Showing ${start + 1}–${start + slice.length} of ${fmtInt(total)} evaluated companies` : "No stocks match filters";
+    $("pred-page-indicator").textContent = `Page ${state.predPage} / ${totalPages}`;
+    $("btn-pred-prev").disabled = state.predPage <= 1;
+    $("btn-pred-next").disabled = state.predPage >= totalPages;
+
+    document.querySelectorAll("#predict-table thead th[data-pred-sort]").forEach((th) => {
+      th.classList.remove("sorted-asc", "sorted-desc");
+      if (th.getAttribute("data-pred-sort") === state.predSortKey) {
+        th.classList.add(state.predSortDir === "asc" ? "sorted-asc" : "sorted-desc");
+      }
+    });
+
+    if (!slice.length) {
+      body.innerHTML = '<tr><td colspan="12" class="muted" style="text-align:center;padding:24px;">No predictions match current filters.</td></tr>';
+      return;
+    }
+
+    body.innerHTML = slice.map((c) => {
+      const secMed = state.sectorMedians[c.sector || "Other"] || {};
+      const peMedTxt = secMed.peRatio != null ? fmtNum(secMed.peRatio, 1) + "x" : "—";
+      const peTxt = c.peRatio != null ? `${fmtNum(c.peRatio, 1)}x (${peMedTxt})` : "—";
+      const instCls = c.instChange3MPct > 0 ? "pos" : (c.instChange3MPct < 0 ? "neg" : "");
+      const pledCls = (c.promoterPledgedOfHoldingPct || 0) >= 25 ? "neg" : ((c.promoterPledgedOfHoldingPct || 0) === 0 ? "pos" : "");
+      return `
+        <tr data-pred-row="${escapeHtml(c.id)}" class="${c.id === state.predSelectedId ? "row-selected" : ""}">
+          <td class="sticky-col">
+            <div class="co-sym">${escapeHtml(c.primarySymbol)}</div>
+            <div class="co-name">${escapeHtml(c.name)} · ${escapeHtml(c.sector || "")}</div>
+          </td>
+          <td><span class="sig-pill ${predBadgeClass(c.predAction)}">${escapeHtml(c.predAction)}</span></td>
+          <td class="num"><strong>${c.predScore}</strong>/100</td>
+          <td class="num">${c.secBeats}/${c.secTotal} (${c.sectorBeatPct}%)</td>
+          <td class="num"><span class="pos">${c.passCount}</span> / <span class="neg">${c.failCount}</span></td>
+          <td class="num">${c.price != null ? "₹" + fmtNum(c.price, 2) : "—"}</td>
+          <td class="num">${c.roce != null ? fmtNum(c.roce, 1) + "%" : "—"}</td>
+          <td class="num">${escapeHtml(peTxt)}</td>
+          <td class="num">${c.debtToEquity != null ? fmtNum(c.debtToEquity, 2) : "—"}</td>
+          <td class="num ${instCls}">${c.instChange3MPct != null ? (c.instChange3MPct >= 0 ? "+" : "") + fmtNum(c.instChange3MPct, 2) + "%" : "—"}</td>
+          <td class="num ${pledCls}">${c.promoterPledgedOfHoldingPct != null ? fmtNum(c.promoterPledgedOfHoldingPct, 1) + "%" : "—"}</td>
+          <td style="white-space:normal;min-width:250px;max-width:340px;font-size:11.5px;line-height:1.3;">${escapeHtml(c.summaryText)}</td>
+        </tr>`;
+    }).join("");
+
+    body.querySelectorAll("tr[data-pred-row]").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        state.predSelectedId = tr.getAttribute("data-pred-row");
+        renderPredictComparison();
+        renderPredictTable();
+        $("pred-compare-panel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+    });
+  }
+
+  function exportPredictionsCsv() {
+    const headers = ["Symbol", "Company", "Sector", "Prediction", "PredScore", "SectorRank", "SecBeats", "SecBeatPct", "PassCount", "FailCount", "Price", "MCapCr", "ROCE", "ROE", "PE", "PB", "DebtToEquity", "Inst3MDelta", "PledgePct", "Summary"];
+    const esc = (v) => {
+      const s = v == null ? "" : String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const rows = [headers.join(",")];
+    for (const c of state.predictFiltered) {
+      rows.push([
+        c.primarySymbol, c.name, c.sector, c.predAction, c.predScore, c.sectorRank, c.secBeats, c.sectorBeatPct,
+        c.passCount, c.failCount, c.price, c.marketCapCr, c.roce, c.roe, c.peRatio, c.pbRatio, c.debtToEquity,
+        c.instChange3MPct, c.promoterPledgedOfHoldingPct, c.summaryText
+      ].map(esc).join(","));
+    }
+    const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `india_comparative_predictions_${state.predictFiltered.length}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
   }
 
   loadLearnProgress();

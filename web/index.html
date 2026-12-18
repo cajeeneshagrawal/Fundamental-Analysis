@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>India NSE &amp; BSE Equity Fundamentals Dashboard</title>
-  <link rel="stylesheet" href="styles.css?v=17" />
+  <link rel="stylesheet" href="styles.css?v=19" />
 </head>
 <body>
   <div class="app-shell">
@@ -684,6 +684,84 @@
           </div>
         </div>
 
+        <!-- Comparative Buy/Sell Stock Prediction Filters -->
+        <div id="sidebar-predict" class="hidden">
+          <div class="sidebar-head">
+            <div>
+              <h3>Stock Prediction</h3>
+              <span class="muted">All-indicator comparative basis</span>
+            </div>
+            <button id="btn-reset-predict" class="btn btn-ghost btn-sm">↺ Reset</button>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-stack">
+              <div class="field">
+                <label for="pred-search">Search Stock / Symbol / Sector</label>
+                <input id="pred-search" type="text" list="symbol-datalist" placeholder="TCS, RELIANCE, BEL, IT..." autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="pred-compare-b">Compare vs Peer Stock B (Optional)</label>
+                <input id="pred-compare-b" type="text" list="symbol-datalist" placeholder="Auto: #1 Sector Peer (or type symbol)" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="pred-action">Prediction Verdict</label>
+                <select id="pred-action">
+                  <option value="ALL">All Ranked Predictions</option>
+                  <option value="BUY_ALL">Buy + Strong Buy (Predicted Winners)</option>
+                  <option value="STRONG BUY">Strong Buy Candidates Only</option>
+                  <option value="HOLD">Hold / Neutral Monitor</option>
+                  <option value="SELL_ALL">Sell + Strong Sell (Exit Candidates)</option>
+                  <option value="STRONG SELL">Strong Sell Alerts Only</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="pred-exchange">Exchange</label>
+                <select id="pred-exchange">
+                  <option value="ALL">All (NSE &amp; BSE)</option>
+                  <option value="NSE_ANY">All NSE Listed</option>
+                  <option value="BSE_ANY">All BSE Listed</option>
+                  <option value="DUAL">Dual Listed Only</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="pred-sector">Sector</label>
+                <select id="pred-sector">
+                  <option value="ALL">All Sectors</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="pred-mcap">Market Cap Tier</label>
+                <select id="pred-mcap">
+                  <option value="GT500" selected>MCap ≥ ₹500 Cr (Investable Liquid)</option>
+                  <option value="ALL">All Companies (Incl. Micro Caps)</option>
+                  <option value="LARGE">Large Cap (&gt; ₹20,000 Cr)</option>
+                  <option value="MID">Mid Cap (₹5,000 – ₹20,000 Cr)</option>
+                  <option value="SMALL">Small Cap (₹500 – ₹5,000 Cr)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-label">Indicator Conviction Filters</div>
+            <div class="num-grid">
+              <div class="num-field"><label>Min Sec Beats</label><input id="pred-min-beats" type="number" step="1" placeholder="6" /></div>
+              <div class="num-field"><label>Max Pledge %</label><input id="pred-max-pledge" type="number" step="1" placeholder="5" /></div>
+              <div class="num-field"><label>Min Inst 3M Δ</label><input id="pred-min-inst" type="number" step="0.1" placeholder="0" /></div>
+              <div class="num-field"><label>Min ROCE %</label><input id="pred-min-roce" type="number" step="1" placeholder="15" /></div>
+              <div class="num-field"><label>Min Price ₹</label><input id="pred-price-min" type="number" step="any" placeholder="50" /></div>
+              <div class="num-field"><label>Max Price ₹</label><input id="pred-price-max" type="number" step="any" placeholder="3000" /></div>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <button id="btn-export-predict" class="btn btn-secondary" style="width:100%;justify-content:center;">
+              ⬇ Export Predictions CSV
+            </button>
+          </div>
+        </div>
+
         <!-- Watchlist Alerts Filters & Creator -->
         <div id="sidebar-alerts" class="hidden">
           <div class="sidebar-head">
@@ -767,7 +845,7 @@
         <nav class="panel slim-topbar" aria-label="Dashboard Navigation">
           <div class="tabs-left">
             <button id="btn-toggle-sidebar" class="btn btn-secondary btn-sm" title="Show or hide left filter panel">
-              ☰ Filters
+              ☰
             </button>
             <button id="nav-tab-screener" class="main-tab active" data-view="screener">
               📊 Screener
@@ -777,8 +855,11 @@
               <span id="nav-buy-badge" class="tab-badge badge-buy">— B</span>
               <span id="nav-sell-badge" class="tab-badge badge-sell">— S</span>
             </button>
+            <button id="nav-tab-predict" class="main-tab" data-view="predict" title="All-Indicator Comparative Stock Prediction (Buy vs Sell Rationale)">
+              🔮 Predict
+            </button>
             <button id="nav-tab-fii" class="main-tab" data-view="fii">
-              🏦 FII / DII
+              🏦 FII/DII
             </button>
             <button id="nav-tab-pledge" class="main-tab" data-view="pledge">
               🔒 Pledge
@@ -1652,6 +1733,144 @@
 
       <section id="learn-modules-grid" class="learn-grid"></section>
     </div>
+
+    <!-- All-Indicator Comparative Buy/Sell Prediction Workbench -->
+    <div id="view-predict" class="hidden">
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-title">Evaluated Stocks</div>
+          <div class="kpi-value" id="pred-kpi-total">—</div>
+          <div class="kpi-sub" id="pred-kpi-sub">Using all 15+ fundamental &amp; flow indicators</div>
+        </div>
+        <div class="kpi-card sig-card" id="pred-card-buy" data-pred-act="BUY_ALL">
+          <div class="kpi-title">Predicted BUY Candidates</div>
+          <div class="kpi-value pos" id="pred-kpi-buy">—</div>
+          <div class="kpi-sub">Strong Buy + Buy · Beats peers &amp; safe</div>
+        </div>
+        <div class="kpi-card sig-card" id="pred-card-hold" data-pred-act="HOLD">
+          <div class="kpi-title">Hold / Watch Stance</div>
+          <div class="kpi-value" id="pred-kpi-hold">—</div>
+          <div class="kpi-sub">Mixed indicators — await edge</div>
+        </div>
+        <div class="kpi-card kpi-warn sig-card" id="pred-card-sell" data-pred-act="SELL_ALL">
+          <div class="kpi-title">Predicted SELL / Exit</div>
+          <div class="kpi-value neg" id="pred-kpi-sell">—</div>
+          <div class="kpi-sub">Weak ROCE, pricey valuation, debt or pledge</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Avg Sector-Beat Rate</div>
+          <div class="kpi-value" id="pred-kpi-beat">—</div>
+          <div class="kpi-sub">Indicators outperforming sector median</div>
+        </div>
+      </section>
+
+      <!-- Comparative Rationale Workbench for Selected Stock vs Sector Median vs Peer B -->
+      <section class="panel" id="pred-compare-panel">
+        <div class="pred-bench-head">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h3 id="pred-focus-title" style="margin:0;">Select a stock to inspect comparative Buy / Sell reasoning</h3>
+              <span id="pred-focus-badge" class="sig-pill sig-pill-hold">—</span>
+              <span id="pred-focus-rank" class="badge badge-dual">—</span>
+            </div>
+            <div id="pred-focus-meta" class="muted" style="margin-top:3px;">Click any stock card or table row below to compare all indicators against its sector median &amp; peer benchmark.</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button id="pred-btn-topbuy" type="button" class="btn btn-secondary btn-sm">🏆 Top Buy #1</button>
+            <button id="pred-btn-topsell" type="button" class="btn btn-secondary btn-sm">⚠️ Top Sell Risk</button>
+            <button id="pred-btn-drawer" type="button" class="btn btn-primary btn-sm">🔍 Full Statements</button>
+          </div>
+        </div>
+
+        <div class="pred-reasons-grid">
+          <div class="pred-reason-box pred-reason-buy">
+            <strong>✅ Why Buy / Comparative Bullish Strengths</strong>
+            <ul id="pred-why-buy"></ul>
+          </div>
+          <div class="pred-reason-box pred-reason-sell">
+            <strong>⚠️ Why Sell / Comparative Risks &amp; Weaknesses</strong>
+            <ul id="pred-why-sell"></ul>
+          </div>
+        </div>
+
+        <div class="table-scroll" style="margin-top:10px;max-height:430px;">
+          <table id="pred-matrix-table">
+            <thead>
+              <tr>
+                <th>Dashboard Indicator</th>
+                <th class="num" id="pred-col-stocka">Stock A</th>
+                <th class="num" id="pred-col-stockb">Peer Stock B</th>
+                <th class="num">Same-Sector Median</th>
+                <th class="num">Ideal Benchmark</th>
+                <th>Status vs Benchmark</th>
+                <th>Comparative Interpretation (Why Buy / Why Sell)</th>
+              </tr>
+            </thead>
+            <tbody id="pred-matrix-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="conviction-grid">
+        <div class="panel">
+          <div class="chart-header">
+            <h3>🟢 Top Predicted BUY Stocks (Highest All-Indicator Beat)</h3>
+            <span class="chart-hint">Click any card to inspect full comparative matrix</span>
+          </div>
+          <div id="pred-top-buys" class="conviction-list"></div>
+        </div>
+        <div class="panel">
+          <div class="chart-header">
+            <h3>🔴 Top Predicted SELL / Reduce Alerts (Multi-Indicator Risk)</h3>
+            <span class="chart-hint">Click any card to inspect full comparative risks</span>
+          </div>
+          <div id="pred-top-sells" class="conviction-list"></div>
+        </div>
+      </section>
+
+      <section class="panel table-panel">
+        <div class="table-toolbar">
+          <div>
+            <h3>All Companies Buy / Sell Comparative Prediction Ranking</h3>
+            <span id="pred-range-info" class="table-sub">Showing 0 stocks</span>
+          </div>
+          <div class="pagination-controls">
+            <label class="page-size-label">
+              Rows:
+              <select id="pred-page-size">
+                <option value="50" selected>50</option>
+                <option value="100">100</option>
+                <option value="250">250</option>
+              </select>
+            </label>
+            <button id="btn-pred-prev" class="btn btn-secondary btn-sm">‹ Prev</button>
+            <span id="pred-page-indicator" class="page-indicator">Page 1 / 1</span>
+            <button id="btn-pred-next" class="btn btn-secondary btn-sm">Next ›</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table id="predict-table">
+            <thead>
+              <tr>
+                <th data-pred-sort="primarySymbol" class="sticky-col">Company (Click to Compare)</th>
+                <th data-pred-sort="predAction">Prediction</th>
+                <th data-pred-sort="predScore" class="num sorted-desc">Pred Score</th>
+                <th data-pred-sort="sectorBeatPct" class="num">Sec Beat</th>
+                <th data-pred-sort="passCount" class="num">Pass / Fail</th>
+                <th data-pred-sort="price" class="num">Price (₹)</th>
+                <th data-pred-sort="roce" class="num">ROCE %</th>
+                <th data-pred-sort="peRatio" class="num">P/E vs Sec</th>
+                <th data-pred-sort="debtToEquity" class="num">D/E</th>
+                <th data-pred-sort="instChange3MPct" class="num">FII+DII 3M Δ</th>
+                <th data-pred-sort="promoterPledgedOfHoldingPct" class="num">Pledge %</th>
+                <th>Comparative Buy / Sell Summary</th>
+              </tr>
+            </thead>
+            <tbody id="predict-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
       </main>
     </div>
   </div>
@@ -1722,6 +1941,6 @@
     </div>
   </aside>
 
-  <script src="app.js?v=20"></script>
+  <script src="app.js?v=22"></script>
 </body>
 </html>
