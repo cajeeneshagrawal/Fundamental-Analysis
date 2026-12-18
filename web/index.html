@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>India NSE &amp; BSE Equity Fundamentals Dashboard</title>
-  <link rel="stylesheet" href="styles.css?v=9" />
+  <link rel="stylesheet" href="styles.css?v=10" />
 </head>
 <body>
   <div class="app-shell">
@@ -379,6 +379,83 @@
           </div>
         </div>
 
+        <!-- Unpledged Promoter Shareholding Filters -->
+        <div id="sidebar-unpledge" class="hidden">
+          <div class="sidebar-head">
+            <div>
+              <h3>Unpledged Data</h3>
+              <span class="muted">Free promoter equity</span>
+            </div>
+            <button id="btn-reset-unpledge" class="btn btn-ghost btn-sm">↺ Reset</button>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-stack">
+              <div class="field">
+                <label for="unpl-search">Search Company / Symbol</label>
+                <input id="unpl-search" type="text" placeholder="RELIANCE, TCS, INFY..." />
+              </div>
+              <div class="field">
+                <label for="unpl-tier">Unpledged Cleanliness Tier</label>
+                <select id="unpl-tier">
+                  <option value="ALL">All Companies (With All Data)</option>
+                  <option value="FULLY_UNPLEDGED">100% Unpledged (0% Pledge)</option>
+                  <option value="FORTRESS_50">High Unpledged Skin (≥ 50% Clean)</option>
+                  <option value="PARTIAL_FREE">Partially Unpledged (1–99% Free)</option>
+                  <option value="ZERO_DEBT_CLEAN">100% Unpledged + Low Debt (D/E ≤ 0.5)</option>
+                  <option value="VALUE_CLEAN">100% Unpledged + ROCE ≥ 15% + P/E ≤ 25</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="unpl-exchange">Exchange</label>
+                <select id="unpl-exchange">
+                  <option value="ALL">All (NSE &amp; BSE)</option>
+                  <option value="NSE_ALL">All NSE Listed</option>
+                  <option value="BSE_ALL">All BSE Listed</option>
+                  <option value="NSE & BSE">Dual Listed (NSE &amp; BSE)</option>
+                  <option value="NSE">NSE Exclusive</option>
+                  <option value="BSE">BSE Exclusive</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="unpl-sector">Sector</label>
+                <select id="unpl-sector">
+                  <option value="ALL">All Sectors</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="unpl-mcap">Market Cap Tier</label>
+                <select id="unpl-mcap">
+                  <option value="ALL">All Caps</option>
+                  <option value="GT500">MCap ≥ ₹500 Cr (Liquid)</option>
+                  <option value="LARGE">Large Cap (&gt; ₹20,000 Cr)</option>
+                  <option value="MID">Mid Cap (₹5,000 – ₹20,000 Cr)</option>
+                  <option value="SMALL">Small Cap (₹500 – ₹5,000 Cr)</option>
+                  <option value="MICRO">Micro Cap (&lt; ₹500 Cr)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-label">Unpledged &amp; Value Ranges</div>
+            <div class="num-grid">
+              <div class="num-field"><label>Min Unpledged Eq %</label><input id="unpl-eq-min" type="number" step="any" placeholder="40" /></div>
+              <div class="num-field"><label>Min Free % Prom</label><input id="unpl-prom-min" type="number" step="any" placeholder="90" /></div>
+              <div class="num-field"><label>Min Unpledge Cr</label><input id="unpl-val-min" type="number" step="any" placeholder="100" /></div>
+              <div class="num-field"><label>Max Debt/Eq</label><input id="unpl-de-max" type="number" step="any" placeholder="0.5" /></div>
+              <div class="num-field"><label>Min Price ₹</label><input id="unpl-price-min" type="number" step="any" placeholder="50" /></div>
+              <div class="num-field"><label>Max Price ₹</label><input id="unpl-price-max" type="number" step="any" placeholder="2000" /></div>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <button id="btn-export-unpledge" class="btn btn-secondary" style="width:100%;justify-content:center;">
+              ⬇ Export Unpledge CSV
+            </button>
+          </div>
+        </div>
+
         <!-- Watchlist Alerts Filters & Creator -->
         <div id="sidebar-alerts" class="hidden">
           <div class="sidebar-head">
@@ -478,6 +555,9 @@
             <button id="nav-tab-pledge" class="main-tab" data-view="pledge">
               🔒 Pledge
             </button>
+            <button id="nav-tab-unpledge" class="main-tab" data-view="unpledge">
+              🔓 Unpledge
+            </button>
             <button id="nav-tab-alerts" class="main-tab" data-view="alerts">
               🔔 Alerts
               <span id="nav-alert-badge" class="tab-badge">0</span>
@@ -492,10 +572,10 @@
               ↻ Refresh
             </button>
             <button id="btn-export-filtered" class="btn btn-secondary btn-sm" title="Download currently filtered rows as CSV">
-              ⬇ Filtered CSV
+              ⬇ Filtered
             </button>
             <a href="/api/export.csv" class="btn btn-secondary btn-sm" title="Download full master CSV">
-              ⬇ Full CSV
+              ⬇ Full
             </a>
             <button id="btn-theme" class="btn btn-ghost btn-sm" title="Toggle Dark/Light theme">◐</button>
           </div>
@@ -1015,6 +1095,108 @@
         </div>
       </section>
     </div>
+
+    <!-- Unpledged Promoter Data View (All Shares) -->
+    <div id="view-unpledge" class="hidden">
+      <section class="panel signal-banner">
+        <div>
+          <h3>Unpledged Promoter Shareholding &amp; Clean Equity Ownership (All Listed Shares)</h3>
+          <p class="muted">
+            Tracks <strong>Unpledged Promoter Stake (% of Total Equity)</strong>, <strong>Unpledged % of Promoter Holding</strong>, estimated <strong>Unpledged Promoter Value (₹ Cr)</strong>, 3M/6M Promoter stake changes, Debt/Equity, and ROCE across all NSE &amp; BSE companies. Click any row for multi-quarter unpledged history.
+          </p>
+        </div>
+      </section>
+
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-title">Matching Companies</div>
+          <div class="kpi-value" id="unpl-kpi-total">—</div>
+          <div class="kpi-sub" id="unpl-kpi-withdata">With unpledged promoter data</div>
+        </div>
+        <div class="kpi-card sig-card" id="unpl-card-full" data-unpl-tier="FULLY_UNPLEDGED">
+          <div class="kpi-title">100% Unpledged</div>
+          <div class="kpi-value pos" id="unpl-kpi-full">—</div>
+          <div class="kpi-sub">Click to filter zero-pledge shares</div>
+        </div>
+        <div class="kpi-card sig-card" id="unpl-card-50" data-unpl-tier="FORTRESS_50">
+          <div class="kpi-title">High Skin (≥50% Free)</div>
+          <div class="kpi-value" id="unpl-kpi-50">—</div>
+          <div class="kpi-sub">≥50% total equity unpledged</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Partially Unpledged</div>
+          <div class="kpi-value warn" id="unpl-kpi-partial">—</div>
+          <div class="kpi-sub">1%–99% of promoter stake free</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Est. Unpledged Value</div>
+          <div class="kpi-value pos" id="unpl-kpi-val">—</div>
+          <div class="kpi-sub">Clean promoter rupee skin (filtered)</div>
+        </div>
+      </section>
+
+      <section class="conviction-grid">
+        <div class="panel">
+          <div class="chart-header">
+            <h3>🛡️ Highest Unpledged Promoter Equity % (Clean)</h3>
+            <span class="chart-hint">MCap ≥ ₹500 Cr · 0% Pledged · Click to inspect</span>
+          </div>
+          <div id="top-unpl-pct-list" class="conviction-list"></div>
+        </div>
+        <div class="panel">
+          <div class="chart-header">
+            <h3>💎 Largest Unpledged Promoter Market Value (₹ Cr)</h3>
+            <span class="chart-hint">Biggest clean promoter skin · Click to inspect</span>
+          </div>
+          <div id="top-unpl-val-list" class="conviction-list"></div>
+        </div>
+      </section>
+
+      <section class="panel table-panel">
+        <div class="table-toolbar">
+          <div>
+            <h3>All Companies Unpledged Shareholding Data</h3>
+            <span id="unpl-range-info" class="table-sub">Showing 0 companies</span>
+          </div>
+          <div class="pagination-controls">
+            <label class="page-size-label">
+              Rows:
+              <select id="unpl-page-size">
+                <option value="50" selected>50</option>
+                <option value="100">100</option>
+                <option value="250">250</option>
+              </select>
+            </label>
+            <button id="btn-unpl-prev" class="btn btn-secondary btn-sm">‹ Prev</button>
+            <span id="unpl-page-indicator" class="page-indicator">Page 1 / 1</span>
+            <button id="btn-unpl-next" class="btn btn-secondary btn-sm">Next ›</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table id="unpledge-table">
+            <thead>
+              <tr>
+                <th data-unpl-sort="primarySymbol" class="sticky-col">Company</th>
+                <th data-unpl-sort="exchange">Exch</th>
+                <th data-unpl-sort="marketCapCr" class="num">MCap (Cr)</th>
+                <th data-unpl-sort="price" class="num">Price (₹)</th>
+                <th data-unpl-sort="unpledgedPromoterPct" class="num sorted-desc">Unpledged (% Tot Eq)</th>
+                <th data-unpl-sort="unpledgedOfPromoterPct" class="num">Free (% Prom)</th>
+                <th data-unpl-sort="unpledgedValueCr" class="num">Unpledged Val (Cr)</th>
+                <th data-unpl-sort="promoterHoldingPct" class="num">Prom %</th>
+                <th data-unpl-sort="promoterPledgedOfHoldingPct" class="num">Pledged %</th>
+                <th data-unpl-sort="promoterChange3MPct" class="num">Prom 3M Δ</th>
+                <th data-unpl-sort="promoterChange6MPct" class="num">Prom 6M Δ</th>
+                <th data-unpl-sort="debtToEquity" class="num">D/E</th>
+                <th data-unpl-sort="roce" class="num">ROCE %</th>
+                <th data-unpl-sort="unpledgeTierRank">Cleanliness Tier</th>
+              </tr>
+            </thead>
+            <tbody id="unpledge-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
       </main>
     </div>
   </div>
@@ -1085,6 +1267,6 @@
     </div>
   </aside>
 
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=11"></script>
 </body>
 </html>

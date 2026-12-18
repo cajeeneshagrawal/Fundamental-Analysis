@@ -28,6 +28,11 @@
     pledgeSortDir: "desc",
     pledgePage: 1,
     pledgePageSize: 50,
+    unpledgeFiltered: [],
+    unpledgeSortKey: "unpledgedPromoterPct",
+    unpledgeSortDir: "desc",
+    unpledgePage: 1,
+    unpledgePageSize: 50,
     alerts: [],
     alertNotify: false,
     activeCompany: null,
@@ -123,7 +128,7 @@
       if (c.sector) sectors.add(c.sector);
     }
     const sorted = [...sectors].sort();
-    ["f-sector", "s-sector", "fii-sector", "pl-sector"].forEach((id) => {
+    ["f-sector", "s-sector", "fii-sector", "pl-sector", "unpl-sector"].forEach((id) => {
       const sel = $(id);
       if (!sel) return;
       const current = sel.value;
@@ -573,16 +578,19 @@
     $("view-signals").classList.toggle("hidden", view !== "signals");
     if ($("view-fii")) $("view-fii").classList.toggle("hidden", view !== "fii");
     if ($("view-pledge")) $("view-pledge").classList.toggle("hidden", view !== "pledge");
+    if ($("view-unpledge")) $("view-unpledge").classList.toggle("hidden", view !== "unpledge");
     if ($("view-alerts")) $("view-alerts").classList.toggle("hidden", view !== "alerts");
     $("sidebar-screener").classList.toggle("hidden", view !== "screener");
     $("sidebar-signals").classList.toggle("hidden", view !== "signals");
     if ($("sidebar-fii")) $("sidebar-fii").classList.toggle("hidden", view !== "fii");
     if ($("sidebar-pledge")) $("sidebar-pledge").classList.toggle("hidden", view !== "pledge");
+    if ($("sidebar-unpledge")) $("sidebar-unpledge").classList.toggle("hidden", view !== "unpledge");
     if ($("sidebar-alerts")) $("sidebar-alerts").classList.toggle("hidden", view !== "alerts");
     $("nav-tab-screener").classList.toggle("active", view === "screener");
     $("nav-tab-signals").classList.toggle("active", view === "signals");
     if ($("nav-tab-fii")) $("nav-tab-fii").classList.toggle("active", view === "fii");
     if ($("nav-tab-pledge")) $("nav-tab-pledge").classList.toggle("active", view === "pledge");
+    if ($("nav-tab-unpledge")) $("nav-tab-unpledge").classList.toggle("active", view === "unpledge");
     if ($("nav-tab-alerts")) $("nav-tab-alerts").classList.toggle("active", view === "alerts");
     if (window.location.hash !== "#" + view) {
       history.replaceState(null, "", "#" + view);
@@ -1253,7 +1261,14 @@
         c.pledgedValueCr = c.marketCapCr != null && pledTot != null
           ? Math.round(((c.marketCapCr * pledTot) / 100) * 100) / 100
           : null;
+        c.unpledgedOfPromoterPct = pledOfProm != null
+          ? Math.max(0, Math.round((100 - pledOfProm) * 100) / 100)
+          : (prom != null && pledTot != null && prom > 0 ? Math.max(0, Math.round(((prom - pledTot) / prom * 100) * 100) / 100) : null);
+        c.unpledgedValueCr = c.marketCapCr != null && c.unpledgedPromoterPct != null
+          ? Math.round(((c.marketCapCr * c.unpledgedPromoterPct) / 100) * 100) / 100
+          : null;
         c.pledgeRiskRank = pledOfProm == null ? -1 : (pledOfProm >= 50 ? 4 : pledOfProm >= 25 ? 3 : pledOfProm >= 10 ? 2 : pledOfProm > 0 ? 1 : 0);
+        c.unpledgeTierRank = (prom == null || prom <= 0) ? -1 : (pledOfProm === 0 ? (c.unpledgedPromoterPct >= 50 ? 3 : 2) : (pledOfProm < 100 ? 1 : 0));
         return c;
       });
       state.metadata = data.metadata;
@@ -1264,6 +1279,7 @@
       computeAllSignals();
       applyFiiFilters();
       applyPledgeFilters();
+      applyUnpledgeFilters();
       await loadAlerts();
       evaluateAllAlerts(false);
       $("sync-status").textContent = `Live · ${fmtInt(state.all.length)}`;
@@ -2046,6 +2062,224 @@
     URL.revokeObjectURL(a.href);
   }
 
+  function unpledgeTierBadge(c) {
+    const prom = c.promoterHoldingPct;
+    const pl = c.promoterPledgedOfHoldingPct;
+    if (prom == null || prom <= 0) return '<span class="sig-pill sig-pill-hold">No Prom / Institutional</span>';
+    if (pl === 0) {
+      return c.unpledgedPromoterPct >= 50
+        ? '<span class="sig-pill sig-pill-strong-buy">Fortress ≥50% Clean</span>'
+        : '<span class="sig-pill sig-pill-buy">100% Unpledged</span>';
+    }
+    if (pl != null && pl < 100) return '<span class="sig-pill alert-pill-hit">Partially Free</span>';
+    return '<span class="sig-pill sig-pill-strong-sell">0% Free (Full Pledged)</span>';
+  }
+
+  function applyUnpledgeFilters() {
+    if (!$("unpl-search")) return;
+    const q = $("unpl-search").value.trim().toLowerCase();
+    const tier = $("unpl-tier").value;
+    const ex = $("unpl-exchange").value;
+    const sector = $("unpl-sector").value;
+    const mcapTier = $("unpl-mcap").value;
+
+    const eqMin = readNumericInput("unpl-eq-min");
+    const promFreeMin = readNumericInput("unpl-prom-min");
+    const valMin = readNumericInput("unpl-val-min");
+    const deMax = readNumericInput("unpl-de-max");
+    const pMin = readNumericInput("unpl-price-min");
+    const pMax = readNumericInput("unpl-price-max");
+
+    state.unpledgeFiltered = state.all.filter((c) => {
+      if (q) {
+        const hay = `${c.primarySymbol || ""} ${c.nseSymbol || ""} ${c.bseSymbol || ""} ${c.bseCode || ""} ${c.isin || ""} ${c.name || ""} ${c.industry || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (ex === "NSE_ALL" && !c.nseSymbol) return false;
+      if (ex === "BSE_ALL" && !c.bseCode && !c.bseSymbol) return false;
+      if ((ex === "NSE & BSE" || ex === "NSE" || ex === "BSE") && c.exchange !== ex) return false;
+      if (sector !== "ALL" && c.sector !== sector) return false;
+
+      const mc = c.marketCapCr;
+      if (mcapTier === "GT500" && (mc == null || mc < 500)) return false;
+      if (mcapTier === "LARGE" && (mc == null || mc <= 20000)) return false;
+      if (mcapTier === "MID" && (mc == null || mc <= 5000 || mc > 20000)) return false;
+      if (mcapTier === "SMALL" && (mc == null || mc < 500 || mc > 5000)) return false;
+      if (mcapTier === "MICRO" && (mc == null || mc >= 500)) return false;
+
+      const pl = c.promoterPledgedOfHoldingPct;
+      const prom = c.promoterHoldingPct;
+      const unp = c.unpledgedPromoterPct;
+      if (tier === "FULLY_UNPLEDGED" && (prom == null || prom <= 0 || pl !== 0)) return false;
+      if (tier === "FORTRESS_50" && (unp == null || unp < 50 || pl !== 0)) return false;
+      if (tier === "PARTIAL_FREE" && (pl == null || pl <= 0 || pl >= 100)) return false;
+      if (tier === "ZERO_DEBT_CLEAN" && (prom == null || prom <= 0 || pl !== 0 || c.debtToEquity == null || c.debtToEquity > 0.5)) return false;
+      if (tier === "VALUE_CLEAN" && (prom == null || prom <= 0 || pl !== 0 || c.roce == null || c.roce < 15 || c.peRatio == null || c.peRatio <= 0 || c.peRatio > 25)) return false;
+
+      if (eqMin != null && (unp == null || unp < eqMin)) return false;
+      if (promFreeMin != null && (c.unpledgedOfPromoterPct == null || c.unpledgedOfPromoterPct < promFreeMin)) return false;
+      if (valMin != null && (c.unpledgedValueCr == null || c.unpledgedValueCr < valMin)) return false;
+      if (deMax != null && (c.debtToEquity == null || c.debtToEquity > deMax)) return false;
+      if (pMin != null && (c.price == null || c.price < pMin)) return false;
+      if (pMax != null && (c.price == null || c.price > pMax)) return false;
+      return true;
+    });
+
+    const list = state.unpledgeFiltered;
+    const withData = list.filter((c) => c.unpledgedPromoterPct != null).length;
+    const fullCnt = list.filter((c) => c.promoterHoldingPct > 0 && c.promoterPledgedOfHoldingPct === 0).length;
+    const highSkinCnt = list.filter((c) => c.unpledgedPromoterPct != null && c.unpledgedPromoterPct >= 50 && c.promoterPledgedOfHoldingPct === 0).length;
+    const partialCnt = list.filter((c) => c.promoterPledgedOfHoldingPct != null && c.promoterPledgedOfHoldingPct > 0 && c.promoterPledgedOfHoldingPct < 100).length;
+    const totUnplCr = list.reduce((acc, c) => acc + (c.unpledgedValueCr || 0), 0);
+
+    $("unpl-kpi-total").textContent = fmtInt(list.length);
+    $("unpl-kpi-withdata").textContent = `${fmtInt(withData)} with unpledged data`;
+    $("unpl-kpi-full").textContent = fmtInt(fullCnt);
+    $("unpl-kpi-50").textContent = fmtInt(highSkinCnt);
+    $("unpl-kpi-partial").textContent = fmtInt(partialCnt);
+    $("unpl-kpi-val").textContent = fmtCr(totUnplCr);
+
+    sortUnpledge();
+    state.unpledgePage = 1;
+    renderUnpledgeHighlights(list);
+    renderUnpledgeTable();
+  }
+
+  function sortUnpledge() {
+    const key = state.unpledgeSortKey;
+    const mult = state.unpledgeSortDir === "asc" ? 1 : -1;
+    state.unpledgeFiltered.sort((a, b) => {
+      const va = a[key];
+      const vb = b[key];
+      if (va == null && vb == null) return 0;
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (typeof va === "string" || typeof vb === "string") {
+        return String(va).localeCompare(String(vb)) * mult;
+      }
+      if (va === vb && key === "unpledgedPromoterPct") {
+        return (b.marketCapCr || 0) - (a.marketCapCr || 0);
+      }
+      return (Number(va) - Number(vb)) * mult;
+    });
+  }
+
+  function renderUnpledgeHighlights(list) {
+    const clean = list.filter((c) => c.promoterHoldingPct > 0 && c.promoterPledgedOfHoldingPct === 0 && c.unpledgedPromoterPct != null);
+    const liqClean = clean.filter((c) => c.marketCapCr == null || c.marketCapCr >= 500);
+    const topPct = [...(liqClean.length >= 5 ? liqClean : clean)]
+      .sort((a, b) => (b.unpledgedPromoterPct - a.unpledgedPromoterPct) || ((b.marketCapCr || 0) - (a.marketCapCr || 0)))
+      .slice(0, 5);
+    const topVal = [...clean]
+      .filter((c) => c.unpledgedValueCr != null && c.unpledgedValueCr > 0)
+      .sort((a, b) => b.unpledgedValueCr - a.unpledgedValueCr)
+      .slice(0, 5);
+
+    const mkCard = (c, badgeTxt) => `
+      <div class="conv-item" data-id="${escapeHtml(c.id)}">
+        <div class="conv-top">
+          <div class="conv-title">${escapeHtml(c.primarySymbol)} <span class="muted" style="font-weight:500;">${escapeHtml(c.name)}</span></div>
+          <span class="sig-pill sig-pill-strong-buy">${badgeTxt}</span>
+        </div>
+        <div class="conv-metrics">
+          ${escapeHtml(c.exchange)} · MCap ${fmtCr(c.marketCapCr)} · Price ${c.price != null ? "₹" + fmtNum(c.price, 2) : "—"} · Unpledged ${fmtPct(c.unpledgedPromoterPct)} (${fmtCr(c.unpledgedValueCr)}) · D/E ${fmtNum(c.debtToEquity, 2)}
+        </div>
+      </div>`;
+
+    $("top-unpl-pct-list").innerHTML = topPct.length
+      ? topPct.map((c) => mkCard(c, `${c.unpledgedPromoterPct.toFixed(1)}% Clean`)).join("")
+      : '<div class="muted">No 100% unpledged shares match active filters.</div>';
+    $("top-unpl-val-list").innerHTML = topVal.length
+      ? topVal.map((c) => mkCard(c, fmtCr(c.unpledgedValueCr))).join("")
+      : '<div class="muted">No unpledged market value matches active filters.</div>';
+
+    document.querySelectorAll("#view-unpledge .conv-item").forEach((el) => {
+      el.addEventListener("click", () => {
+        const co = state.all.find((x) => x.id === el.getAttribute("data-id"));
+        if (co) openCompanyDrawer(co);
+      });
+    });
+  }
+
+  function renderUnpledgeTable() {
+    const total = state.unpledgeFiltered.length;
+    const totalPages = Math.max(1, Math.ceil(total / state.unpledgePageSize));
+    if (state.unpledgePage > totalPages) state.unpledgePage = totalPages;
+
+    const startIdx = (state.unpledgePage - 1) * state.unpledgePageSize;
+    const endIdx = Math.min(total, startIdx + state.unpledgePageSize);
+    const slice = state.unpledgeFiltered.slice(startIdx, endIdx);
+
+    $("unpl-range-info").textContent = total
+      ? `Showing ${fmtInt(startIdx + 1)}–${fmtInt(endIdx)} of ${fmtInt(total)} companies`
+      : "No companies match active unpledged filters";
+    $("unpl-page-indicator").textContent = `Page ${state.unpledgePage} / ${totalPages}`;
+    $("btn-unpl-prev").disabled = state.unpledgePage <= 1;
+    $("btn-unpl-next").disabled = state.unpledgePage >= totalPages;
+
+    document.querySelectorAll("#unpledge-table thead th[data-unpl-sort]").forEach((th) => {
+      th.classList.remove("sorted-asc", "sorted-desc");
+      if (th.getAttribute("data-unpl-sort") === state.unpledgeSortKey) {
+        th.classList.add(state.unpledgeSortDir === "asc" ? "sorted-asc" : "sorted-desc");
+      }
+    });
+
+    const tbody = $("unpledge-table-body");
+    tbody.innerHTML = slice.map((c) => `
+      <tr data-id="${escapeHtml(c.id)}">
+        <td class="sticky-col">
+          <div class="co-sym">${escapeHtml(c.primarySymbol || "—")}</div>
+          <div class="co-name" title="${escapeHtml(c.name)}">${escapeHtml(c.name || "—")}</div>
+          <div class="co-codes">${escapeHtml(c.sector || "—")}</div>
+        </td>
+        <td>${exchangeBadge(c.exchange)}</td>
+        <td class="num">${c.marketCapCr != null ? fmtInt(c.marketCapCr) : "—"}</td>
+        <td class="num">${c.price != null ? "₹" + fmtNum(c.price, 2) : "—"}</td>
+        <td class="num pos"><strong>${fmtPct(c.unpledgedPromoterPct)}</strong></td>
+        <td class="num">${fmtPct(c.unpledgedOfPromoterPct)}</td>
+        <td class="num">${c.unpledgedValueCr != null ? fmtInt(c.unpledgedValueCr) : "—"}</td>
+        <td class="num">${fmtPct(c.promoterHoldingPct)}</td>
+        <td class="num ${c.promoterPledgedOfHoldingPct > 0 ? "warn" : "pos"}">${fmtPct(c.promoterPledgedOfHoldingPct)}</td>
+        <td class="num ${colorClass(c.promoterChange3MPct)}">${fmtDelta(c.promoterChange3MPct)}</td>
+        <td class="num ${colorClass(c.promoterChange6MPct)}">${fmtDelta(c.promoterChange6MPct)}</td>
+        <td class="num">${fmtNum(c.debtToEquity, 2)}</td>
+        <td class="num">${fmtPct(c.roce)}</td>
+        <td>${unpledgeTierBadge(c)}</td>
+      </tr>`).join("");
+
+    tbody.querySelectorAll("tr").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        const co = state.all.find((x) => x.id === tr.getAttribute("data-id"));
+        if (co) openCompanyDrawer(co);
+      });
+    });
+  }
+
+  function exportUnpledgeCsv() {
+    if (!state.unpledgeFiltered.length) return;
+    const cols = [
+      "primarySymbol", "name", "exchange", "nseSymbol", "bseCode", "sector", "marketCapCr", "price",
+      "unpledgedPromoterPct", "unpledgedOfPromoterPct", "unpledgedValueCr",
+      "promoterHoldingPct", "promoterPledgedOfHoldingPct", "promoterPledgedTotalPct",
+      "promoterChange3MPct", "promoterChange6MPct", "debtToEquity", "roce", "peRatio"
+    ];
+    const esc = (v) => {
+      if (v == null) return "";
+      const s = String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const lines = [cols.join(",")];
+    for (const c of state.unpledgeFiltered) {
+      lines.push(cols.map((k) => esc(c[k])).join(","));
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `india_unpledged_equity_data_${state.unpledgeFiltered.length}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
   function wireEvents() {
     let timer = null;
     const debounceFilter = () => {
@@ -2122,6 +2356,7 @@
     $("nav-tab-signals").addEventListener("click", () => switchView("signals"));
     if ($("nav-tab-fii")) $("nav-tab-fii").addEventListener("click", () => switchView("fii"));
     if ($("nav-tab-pledge")) $("nav-tab-pledge").addEventListener("click", () => switchView("pledge"));
+    if ($("nav-tab-unpledge")) $("nav-tab-unpledge").addEventListener("click", () => switchView("unpledge"));
     if ($("nav-tab-alerts")) $("nav-tab-alerts").addEventListener("click", () => switchView("alerts"));
 
     let sigTimer = null;
@@ -2311,12 +2546,63 @@
       state.pledgeSortDir = "desc";
       applyPledgeFilters();
     });
+    let unplTimer = null;
+    ["unpl-search", "unpl-eq-min", "unpl-prom-min", "unpl-val-min", "unpl-de-max", "unpl-price-min", "unpl-price-max"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("input", () => {
+        clearTimeout(unplTimer);
+        unplTimer = setTimeout(applyUnpledgeFilters, 150);
+      });
+    });
+    ["unpl-tier", "unpl-exchange", "unpl-sector", "unpl-mcap"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("change", applyUnpledgeFilters);
+    });
+    ["unpl-card-full", "unpl-card-50"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("click", () => {
+        const target = $(id).getAttribute("data-unpl-tier");
+        $("unpl-tier").value = $("unpl-tier").value === target ? "ALL" : target;
+        applyUnpledgeFilters();
+      });
+    });
+    document.querySelectorAll("#unpledge-table thead th[data-unpl-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.getAttribute("data-unpl-sort");
+        if (state.unpledgeSortKey === key) {
+          state.unpledgeSortDir = state.unpledgeSortDir === "desc" ? "asc" : "desc";
+        } else {
+          state.unpledgeSortKey = key;
+          state.unpledgeSortDir = key === "primarySymbol" || key === "exchange" ? "asc" : "desc";
+        }
+        sortUnpledge();
+        state.unpledgePage = 1;
+        renderUnpledgeTable();
+      });
+    });
+    if ($("unpl-page-size")) $("unpl-page-size").addEventListener("change", (e) => {
+      state.unpledgePageSize = Number(e.target.value) || 50;
+      state.unpledgePage = 1;
+      renderUnpledgeTable();
+    });
+    if ($("btn-unpl-prev")) $("btn-unpl-prev").addEventListener("click", () => { if (state.unpledgePage > 1) { state.unpledgePage--; renderUnpledgeTable(); } });
+    if ($("btn-unpl-next")) $("btn-unpl-next").addEventListener("click", () => { state.unpledgePage++; renderUnpledgeTable(); });
+    if ($("btn-export-unpledge")) $("btn-export-unpledge").addEventListener("click", exportUnpledgeCsv);
+    if ($("btn-reset-unpledge")) $("btn-reset-unpledge").addEventListener("click", () => {
+      ["unpl-search", "unpl-eq-min", "unpl-prom-min", "unpl-val-min", "unpl-de-max", "unpl-price-min", "unpl-price-max"].forEach((id) => { $(id).value = ""; });
+      $("unpl-tier").value = "ALL";
+      $("unpl-exchange").value = "ALL";
+      $("unpl-sector").value = "ALL";
+      $("unpl-mcap").value = "ALL";
+      state.unpledgeSortKey = "unpledgedPromoterPct";
+      state.unpledgeSortDir = "desc";
+      applyUnpledgeFilters();
+    });
     if (window.location.hash === "#signals") {
       switchView("signals");
     } else if (window.location.hash === "#fii") {
       switchView("fii");
     } else if (window.location.hash === "#pledge") {
       switchView("pledge");
+    } else if (window.location.hash === "#unpledge") {
+      switchView("unpledge");
     } else if (window.location.hash === "#alerts") {
       switchView("alerts");
     }
