@@ -93,7 +93,7 @@ def load_data() -> tuple[pd.DataFrame, Dict]:
             "diiChange3MPct", "diiChange6MPct", "instChange3MPct", "instChange6MPct",
             "mfHoldingPct", "mfChange3MPct", "mfChange6MPct", "insuranceHoldingPct",
             "promoterHoldingPct", "promoterPledgedOfHoldingPct", "promoterPledgedTotalPct",
-            "marketCapCr", "debtToEquity", "roce", "price",
+            "marketCapCr", "debtToEquity", "roce", "peRatio", "price",
         ):
             if col not in df.columns:
                 df[col] = pd.NA
@@ -103,6 +103,8 @@ def load_data() -> tuple[pd.DataFrame, Dict]:
         unp = unp.where(df["promoterPledgedTotalPct"].notna(), df["promoterHoldingPct"].where(df["promoterPledgedOfHoldingPct"] == 0, pd.NA))
         df["unpledgedPromoterPct"] = unp.round(2)
         df["pledgedValueCr"] = ((df["marketCapCr"] * df["promoterPledgedTotalPct"]) / 100.0).round(2)
+        df["unpledgedOfPromoterPct"] = (100.0 - df["promoterPledgedOfHoldingPct"]).clip(lower=0.0).round(2)
+        df["unpledgedValueCr"] = ((df["marketCapCr"] * df["unpledgedPromoterPct"]) / 100.0).round(2)
 
         def _risk_tier(v: Any) -> str:
             if pd.isna(v):
@@ -118,7 +120,22 @@ def load_data() -> tuple[pd.DataFrame, Dict]:
                 return "Moderate 10–25%"
             return "Low <10%"
 
+        def _unpl_tier(r: pd.Series) -> str:
+            prom = r.get("promoterHoldingPct")
+            pl = r.get("promoterPledgedOfHoldingPct")
+            unp_eq = r.get("unpledgedPromoterPct")
+            if pd.isna(prom) or float(prom) <= 0:
+                return "No Prom / Institutional"
+            if pd.notna(pl) and float(pl) == 0:
+                if pd.notna(unp_eq) and float(unp_eq) >= 50:
+                    return "Fortress ≥50% Clean"
+                return "100% Unpledged"
+            if pd.notna(pl) and float(pl) < 100:
+                return "Partially Free"
+            return "0% Free (Full Pledged)"
+
         df["pledgeRiskTier"] = df["promoterPledgedOfHoldingPct"].apply(_risk_tier)
+        df["unpledgeTier"] = df.apply(_unpl_tier, axis=1)
     meta = json.loads(META_PATH.read_text(encoding="utf-8-sig")) if META_PATH.exists() else {}
     return df, meta
 
@@ -244,6 +261,16 @@ def _reset_pledge_cb() -> None:
         st.session_state[k] = None
 
 
+def _reset_unpledge_cb() -> None:
+    st.session_state["unpl_search"] = ""
+    st.session_state["unpl_tier"] = "All Companies (With All Data)"
+    st.session_state["unpl_ex"] = "All (NSE & BSE)"
+    st.session_state["unpl_sec"] = "All Sectors"
+    st.session_state["unpl_mcap"] = "All Caps"
+    for k in ("unpl_eq_min", "unpl_prom_min", "unpl_val_min", "unpl_de_max", "unpl_p_min", "unpl_p_max"):
+        st.session_state[k] = None
+
+
 def _init_widget_state() -> None:
     defaults = {
         "k_search": "",
@@ -267,6 +294,11 @@ def _init_widget_state() -> None:
         "pl_ex": "All (NSE & BSE)",
         "pl_sec": "All Sectors",
         "pl_mcap": "All Caps",
+        "unpl_search": "",
+        "unpl_tier": "All Companies (With All Data)",
+        "unpl_ex": "All (NSE & BSE)",
+        "unpl_sec": "All Sectors",
+        "unpl_mcap": "All Caps",
         "a_thr_in": 0.0,
     }
     for k, v in defaults.items():
@@ -276,6 +308,7 @@ def _init_widget_state() -> None:
         "fii_chg3m_min", "fii_chg3m_max", "dii_chg3m_min", "dii_chg3m_max",
         "fii_hold_min", "dii_hold_min", "fii_p_min", "fii_p_max",
         "pl_pct_min", "pl_pct_max", "pl_prom_min", "pl_val_min", "pl_p_min", "pl_p_max",
+        "unpl_eq_min", "unpl_prom_min", "unpl_val_min", "unpl_de_max", "unpl_p_min", "unpl_p_max",
     ]:
         st.session_state.setdefault(k, None)
     st.session_state.setdefault("nav_view_key", "screener")
@@ -409,12 +442,13 @@ def main() -> None:
     trig_cnt = sum(1 for a, ev in alert_evals if a.get("enabled", True) is not False and ev["triggered"])
 
     # Slim single-row top navigation & actions bar (zero bulky upper headers/filters)
-    nav_keys = ["screener", "signals", "fii", "pledge", "deepdive", "alerts"]
+    nav_keys = ["screener", "signals", "fii", "pledge", "unpledge", "deepdive", "alerts"]
     nav_labels = {
         "screener": "📊 Screener",
         "signals": f"🎯 Signals ({buy_cnt:,} Buy · {sell_cnt:,} Sell)",
         "fii": "🏦 FII / DII",
         "pledge": "🔒 Pledge",
+        "unpledge": "🔓 Unpledge",
         "deepdive": "🔍 Deep Dive",
         "alerts": f"🔔 Alerts ({trig_cnt} Hit)" if trig_cnt else f"🔔 Alerts ({len(alerts)})",
     }
@@ -642,6 +676,40 @@ def main() -> None:
             pl_val_min = pc2.number_input("Min Pledge Cr", step=50.0, key="pl_val_min", placeholder="50")
             pl_p_min = pc1.number_input("Min Price ₹", step=10.0, key="pl_p_min", placeholder="50")
             pl_p_max = pc2.number_input("Max Price ₹", step=10.0, key="pl_p_max", placeholder="2000")
+
+        elif view == "unpledge":
+            uh1, uh2 = st.columns([2, 1])
+            uh1.markdown("**Unpledged Data**")
+            uh2.button("↺ Reset", key="btn_reset_unpl", on_click=_reset_unpledge_cb, use_container_width=True)
+
+            unpl_search = st.text_input("Search Company / Symbol", key="unpl_search", placeholder="RELIANCE, TCS, INFY...")
+            unpl_tier = st.selectbox(
+                "Unpledged Cleanliness Tier",
+                [
+                    "All Companies (With All Data)",
+                    "100% Unpledged (0% Pledge)",
+                    "High Unpledged Skin (≥ 50% Clean)",
+                    "Partially Unpledged (1–99% Free)",
+                    "100% Unpledged + Low Debt (D/E ≤ 0.5)",
+                    "100% Unpledged + ROCE ≥ 15% + P/E ≤ 25",
+                ],
+                key="unpl_tier",
+            )
+            unpl_ex = st.selectbox("Exchange", ["All (NSE & BSE)", "All NSE Listed", "All BSE Listed", "NSE & BSE", "NSE", "BSE"], key="unpl_ex")
+            unpl_sec = st.selectbox("Sector", sectors, key="unpl_sec")
+            unpl_mcap = st.selectbox(
+                "Market Cap Tier",
+                ["All Caps", "MCap >= ₹500 Cr (Liquid)", "Large Cap (> ₹20,000 Cr)", "Mid Cap (₹5,000 – ₹20,000 Cr)", "Small Cap (₹500 – ₹5,000 Cr)", "Micro Cap (< ₹500 Cr)"],
+                key="unpl_mcap",
+            )
+            st.markdown("**Unpledged & Value Ranges**")
+            uc1, uc2 = st.columns(2)
+            unpl_eq_min = uc1.number_input("Min Unpledged Eq %", step=5.0, key="unpl_eq_min", placeholder="40")
+            unpl_prom_min = uc2.number_input("Min Free % Prom", step=5.0, key="unpl_prom_min", placeholder="90")
+            unpl_val_min = uc1.number_input("Min Unpledge Cr", step=50.0, key="unpl_val_min", placeholder="100")
+            unpl_de_max = uc2.number_input("Max Debt/Eq", step=0.1, key="unpl_de_max", placeholder="0.5")
+            unpl_p_min = uc1.number_input("Min Price ₹", step=10.0, key="unpl_p_min", placeholder="50")
+            unpl_p_max = uc2.number_input("Max Price ₹", step=10.0, key="unpl_p_max", placeholder="2000")
 
         elif view == "deepdive":
             st.markdown("**Company Selection**")
@@ -1336,6 +1404,152 @@ def main() -> None:
                 "debtToEquity": st.column_config.NumberColumn("D/E", format="%.2f"),
                 "roce": st.column_config.NumberColumn("ROCE %", format="%.2f%%"),
                 "pledgeRiskTier": "Risk Tier",
+            },
+        )
+
+    # =========================================================================
+    # VIEW: UNPLEDGED PROMOTER SHAREHOLDING DATA
+    # =========================================================================
+    elif view == "unpledge":
+        st.caption(
+            "Tracks Unpledged Promoter Stake (% of Total Equity), Unpledged % of Promoter Holding, estimated Unpledged Promoter Market Value (₹ Cr), 3M/6M Promoter stake changes, Debt/Equity, and ROCE across all NSE & BSE shares."
+        )
+        df_unpl = filter_exchange(df_raw, unpl_ex)
+        df_unpl = filter_mcap(df_unpl, unpl_mcap)
+        if unpl_sec != "All Sectors":
+            df_unpl = df_unpl[df_unpl["sector"] == unpl_sec]
+        if unpl_search.strip():
+            q = unpl_search.strip().lower()
+            df_unpl = df_unpl[
+                df_unpl["primarySymbol"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_unpl["nseSymbol"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_unpl["bseSymbol"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_unpl["bseCode"].fillna("").astype(str).str.lower().str.contains(q, regex=False)
+                | df_unpl["name"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_unpl["isin"].fillna("").str.lower().str.contains(q, regex=False)
+                | df_unpl["industry"].fillna("").str.lower().str.contains(q, regex=False)
+            ]
+
+        pl_c = df_unpl["promoterPledgedOfHoldingPct"]
+        pr_c = df_unpl["promoterHoldingPct"]
+        unp_c = df_unpl["unpledgedPromoterPct"]
+        if unpl_tier == "100% Unpledged (0% Pledge)":
+            df_unpl = df_unpl[(pr_c > 0) & (pl_c == 0)]
+        elif unpl_tier == "High Unpledged Skin (≥ 50% Clean)":
+            df_unpl = df_unpl[(unp_c >= 50) & (pl_c == 0)]
+        elif unpl_tier == "Partially Unpledged (1–99% Free)":
+            df_unpl = df_unpl[(pl_c > 0) & (pl_c < 100)]
+        elif unpl_tier == "100% Unpledged + Low Debt (D/E ≤ 0.5)":
+            df_unpl = df_unpl[(pr_c > 0) & (pl_c == 0) & (df_unpl["debtToEquity"] <= 0.5)]
+        elif unpl_tier == "100% Unpledged + ROCE ≥ 15% + P/E ≤ 25":
+            df_unpl = df_unpl[(pr_c > 0) & (pl_c == 0) & (df_unpl["roce"] >= 15.0) & (df_unpl["peRatio"] > 0) & (df_unpl["peRatio"] <= 25.0)]
+
+        if unpl_eq_min is not None:
+            df_unpl = df_unpl[df_unpl["unpledgedPromoterPct"] >= unpl_eq_min]
+        if unpl_prom_min is not None:
+            df_unpl = df_unpl[df_unpl["unpledgedOfPromoterPct"] >= unpl_prom_min]
+        if unpl_val_min is not None:
+            df_unpl = df_unpl[df_unpl["unpledgedValueCr"] >= unpl_val_min]
+        if unpl_de_max is not None:
+            df_unpl = df_unpl[df_unpl["debtToEquity"] <= unpl_de_max]
+        if unpl_p_min is not None:
+            df_unpl = df_unpl[df_unpl["price"] >= unpl_p_min]
+        if unpl_p_max is not None:
+            df_unpl = df_unpl[df_unpl["price"] <= unpl_p_max]
+
+        with_unpl_cnt = int(df_unpl["unpledgedPromoterPct"].notna().sum())
+        full_unpl_cnt = int(((df_unpl["promoterHoldingPct"] > 0) & (df_unpl["promoterPledgedOfHoldingPct"] == 0)).sum())
+        high_skin_cnt = int(((df_unpl["unpledgedPromoterPct"] >= 50) & (df_unpl["promoterPledgedOfHoldingPct"] == 0)).sum())
+        partial_cnt = int(((df_unpl["promoterPledgedOfHoldingPct"] > 0) & (df_unpl["promoterPledgedOfHoldingPct"] < 100)).sum())
+        tot_unpl_cr = float(df_unpl["unpledgedValueCr"].fillna(0.0).sum())
+
+        uk1, uk2, uk3, uk4, uk5 = st.columns(5)
+        uk1.metric("Matching Companies", f"{len(df_unpl):,}", f"{with_unpl_cnt:,} with unpledged data")
+        uk2.metric("100% Unpledged", f"{full_unpl_cnt:,}")
+        uk3.metric("High Skin (≥50% Free)", f"{high_skin_cnt:,}")
+        uk4.metric("Partially Unpledged", f"{partial_cnt:,}")
+        uk5.metric("Est. Unpledged Value", fmt_cr(tot_unpl_cr))
+
+        unpl_clean = df_unpl[(df_unpl["promoterHoldingPct"] > 0) & (df_unpl["promoterPledgedOfHoldingPct"] == 0) & df_unpl["unpledgedPromoterPct"].notna()]
+        unpl_liq = unpl_clean[(unpl_clean["marketCapCr"].isna()) | (unpl_clean["marketCapCr"] >= 500)]
+        if len(unpl_liq) < 5:
+            unpl_liq = unpl_clean
+
+        cu1, cu2 = st.columns(2)
+        with cu1:
+            st.subheader("🛡️ Highest Unpledged Promoter Equity % (Clean)")
+            top_upct = unpl_liq.sort_values(["unpledgedPromoterPct", "marketCapCr"], ascending=[False, False]).head(5)
+            for _, r in top_upct.iterrows():
+                uv_txt = fmt_cr(r["unpledgedValueCr"])
+                de_txt = _fnum(r["debtToEquity"])
+                st.markdown(
+                    f"""<div class="sig-card-box">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <strong>{_txt(r['primarySymbol'])} — {_txt(r['name'])}</strong>
+                      <span class="pill-buy">{float(r['unpledgedPromoterPct']):.1f}% Clean</span>
+                    </div>
+                    <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+                      {_txt(r['exchange'])} · MCap {fmt_cr(r['marketCapCr'])} · Price {_fnum(r['price'], prefix='₹')} · Unpledged {uv_txt} · D/E {de_txt}
+                    </div></div>""",
+                    unsafe_allow_html=True,
+                )
+
+        with cu2:
+            st.subheader("💎 Largest Unpledged Promoter Market Value (₹ Cr)")
+            top_uval = unpl_clean[unpl_clean["unpledgedValueCr"] > 0].sort_values("unpledgedValueCr", ascending=False).head(5)
+            for _, r in top_uval.iterrows():
+                uv_txt = fmt_cr(r["unpledgedValueCr"])
+                de_txt = _fnum(r["debtToEquity"])
+                st.markdown(
+                    f"""<div class="sig-card-box">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <strong>{_txt(r['primarySymbol'])} — {_txt(r['name'])}</strong>
+                      <span class="pill-buy">{uv_txt}</span>
+                    </div>
+                    <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+                      {_txt(r['exchange'])} · MCap {fmt_cr(r['marketCapCr'])} · Price {_fnum(r['price'], prefix='₹')} · Unpledged {_fnum(r['unpledgedPromoterPct'], '%')} · D/E {de_txt}
+                    </div></div>""",
+                    unsafe_allow_html=True,
+                )
+
+        df_unpl_sorted = df_unpl.sort_values(["unpledgedPromoterPct", "marketCapCr"], ascending=[False, False], na_position="last")
+        ut1, ut2 = st.columns([5, 1.5])
+        ut1.subheader(f"All Companies Unpledged Shareholding Data ({len(df_unpl_sorted):,})")
+        ut2.download_button(
+            "⬇ Export Unpledge CSV",
+            data=df_unpl_sorted.to_csv(index=False).encode("utf-8"),
+            file_name=f"india_unpledged_equity_data_{len(df_unpl_sorted)}.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+
+        unpl_cols = [
+            "primarySymbol", "name", "exchange", "marketCapCr", "price",
+            "unpledgedPromoterPct", "unpledgedOfPromoterPct", "unpledgedValueCr",
+            "promoterHoldingPct", "promoterPledgedOfHoldingPct", "promoterChange3MPct",
+            "promoterChange6MPct", "debtToEquity", "roce", "unpledgeTier",
+        ]
+        st.dataframe(
+            df_unpl_sorted[unpl_cols],
+            use_container_width=True,
+            height=500,
+            hide_index=True,
+            column_config={
+                "primarySymbol": "Symbol",
+                "name": "Company",
+                "exchange": "Exchange",
+                "marketCapCr": st.column_config.NumberColumn("MCap (Cr)", format="₹%.0f"),
+                "price": st.column_config.NumberColumn("Price (₹)", format="₹%.2f"),
+                "unpledgedPromoterPct": st.column_config.NumberColumn("Unpledged (% Tot Eq)", format="%.2f%%"),
+                "unpledgedOfPromoterPct": st.column_config.NumberColumn("Free (% Prom)", format="%.2f%%"),
+                "unpledgedValueCr": st.column_config.NumberColumn("Unpledged Val (Cr)", format="₹%.0f"),
+                "promoterHoldingPct": st.column_config.NumberColumn("Prom %", format="%.2f%%"),
+                "promoterPledgedOfHoldingPct": st.column_config.NumberColumn("Pledged %", format="%.2f%%"),
+                "promoterChange3MPct": st.column_config.NumberColumn("Prom 3M Δ", format="%.2f%%"),
+                "promoterChange6MPct": st.column_config.NumberColumn("Prom 6M Δ", format="%.2f%%"),
+                "debtToEquity": st.column_config.NumberColumn("D/E", format="%.2f"),
+                "roce": st.column_config.NumberColumn("ROCE %", format="%.2f%%"),
+                "unpledgeTier": "Cleanliness Tier",
             },
         )
 
