@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>India NSE &amp; BSE Equity Fundamentals Dashboard</title>
-  <link rel="stylesheet" href="styles.css?v=15" />
+  <link rel="stylesheet" href="styles.css?v=17" />
 </head>
 <body>
   <div class="app-shell">
@@ -627,6 +627,63 @@
           </div>
         </div>
 
+        <!-- Fundamental Study Hub Filters -->
+        <div id="sidebar-learn" class="hidden">
+          <div class="sidebar-head">
+            <div>
+              <h3>Fundamental Study Hub</h3>
+              <span class="muted">Beginner → Pro playbook</span>
+            </div>
+            <button id="btn-reset-learn" class="btn btn-ghost btn-sm">↺ Reset</button>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-label">Study Section Sub-Tab</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+              <button id="learn-side-history" class="btn btn-primary btn-sm" style="justify-content:center;">🏛️ History &amp; Idx</button>
+              <button id="learn-side-glossary" class="btn btn-secondary btn-sm" style="justify-content:center;">📖 Terms (20)</button>
+              <button id="learn-side-beginner" class="btn btn-secondary btn-sm" style="justify-content:center;">🌱 1. Beginner</button>
+              <button id="learn-side-intermediate" class="btn btn-secondary btn-sm" style="justify-content:center;">📈 2. Intermed.</button>
+              <button id="learn-side-advanced" class="btn btn-secondary btn-sm" style="justify-content:center;">🏦 3. Advanced</button>
+              <button id="learn-side-pro" class="btn btn-secondary btn-sm" style="justify-content:center;">🎯 4. Pro</button>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-stack">
+              <div class="field">
+                <label for="learn-search">Search Topics / Ratios / Formulas</label>
+                <input id="learn-search" type="text" placeholder="ROCE, DCF, FCF, Pledge, P/E..." />
+              </div>
+              <div class="field">
+                <label for="learn-focus">Content Focus</label>
+                <select id="learn-focus">
+                  <option value="ALL">All Modules (Concepts + Formulas)</option>
+                  <option value="FORMULA">Formulas &amp; Ratio Benchmarks</option>
+                  <option value="INDIA">NSE / BSE Market Structure</option>
+                  <option value="REDFLAG">Red Flags &amp; Forensics</option>
+                  <option value="CHECKLIST">Valuation &amp; Buy/Sell Playbooks</option>
+                </select>
+              </div>
+              <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--text-muted);cursor:pointer;margin-top:2px;">
+                <input id="learn-hide-done" type="checkbox" /> Hide already studied modules
+              </label>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-label">Practice Live in Screener</div>
+            <div class="presets-col">
+              <button id="btn-practice-quality" class="preset-chip">★ Test Quality Compounders (ROCE≥20)</button>
+              <button id="btn-practice-value" class="preset-chip">💎 Test Undervalued GARP (PEG/PE)</button>
+              <button id="btn-practice-pledge" class="preset-chip">🔓 Inspect 100% Unpledged Shares</button>
+            </div>
+            <button id="btn-clear-learn-progress" class="btn btn-ghost btn-sm" style="width:100%;justify-content:center;margin-top:6px;">
+              ↺ Clear Studied Checkmarks
+            </button>
+          </div>
+        </div>
+
         <!-- Watchlist Alerts Filters & Creator -->
         <div id="sidebar-alerts" class="hidden">
           <div class="sidebar-head">
@@ -734,6 +791,9 @@
             </button>
             <button id="nav-tab-news" class="main-tab" data-view="news">
               📰 News
+            </button>
+            <button id="nav-tab-learn" class="main-tab" data-view="learn" title="Stock Market Fundamental Study Material (Beginner to Pro)">
+              📚 Study
             </button>
             <button id="nav-tab-alerts" class="main-tab" data-view="alerts">
               🔔 Alerts
@@ -1522,6 +1582,76 @@
         </div>
       </section>
     </div>
+
+    <!-- Fundamental Analysis Study Material View (Beginner -> Intermediate -> Advanced -> Pro) -->
+    <div id="view-learn" class="hidden">
+      <section class="panel news-subtabs-bar" id="learn-subtabs">
+        <div class="tabs-left">
+          <button id="learn-subtab-history" class="main-tab active" data-learn-tab="history">
+            🏛️ History &amp; Indices
+            <span id="learn-cnt-history" class="tab-badge badge-buy">6</span>
+          </button>
+          <button id="learn-subtab-glossary" class="main-tab" data-learn-tab="glossary">
+            📖 Basic Terminology
+            <span id="learn-cnt-glossary" class="tab-badge badge-watch">20</span>
+          </button>
+          <button id="learn-subtab-beginner" class="main-tab" data-learn-tab="beginner">
+            🌱 1. Beginner
+            <span id="learn-cnt-beginner" class="tab-badge badge-watch">6</span>
+          </button>
+          <button id="learn-subtab-intermediate" class="main-tab" data-learn-tab="intermediate">
+            📈 2. Intermediate
+            <span id="learn-cnt-intermediate" class="tab-badge badge-watch">6</span>
+          </button>
+          <button id="learn-subtab-advanced" class="main-tab" data-learn-tab="advanced">
+            🏦 3. Advanced
+            <span id="learn-cnt-advanced" class="tab-badge badge-watch">6</span>
+          </button>
+          <button id="learn-subtab-pro" class="main-tab" data-learn-tab="pro">
+            🎯 4. Pro
+            <span id="learn-cnt-pro" class="tab-badge badge-watch">4</span>
+          </button>
+        </div>
+        <div class="header-actions">
+          <span id="learn-track-badge" class="sync-pill ok">History &amp; Indices · 0/48 Studied</span>
+        </div>
+      </section>
+
+      <section class="kpi-grid alert-kpis">
+        <div class="kpi-card">
+          <div class="kpi-title">Current Curriculum Level</div>
+          <div class="kpi-value" id="learn-kpi-level">History &amp; Indices</div>
+          <div class="kpi-sub" id="learn-kpi-sub">Market origins (1602/1875) &amp; Sensex/Nifty</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Modules in View</div>
+          <div class="kpi-value" id="learn-kpi-shown">6</div>
+          <div class="kpi-sub" id="learn-kpi-filter-note">Out of 48 complete modules &amp; terms</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Study Progress</div>
+          <div class="kpi-value pos" id="learn-kpi-progress">0 / 48</div>
+          <div class="kpi-sub" id="learn-kpi-pct">0% curriculum completed</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Live NSE/BSE Practice Lab</div>
+          <div class="kpi-value" id="learn-kpi-lab">5,940</div>
+          <div class="kpi-sub">Stocks available to apply concepts immediately</div>
+        </div>
+      </section>
+
+      <section class="panel" id="learn-roadmap-banner" style="padding:11px 14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <strong id="learn-banner-title">Track 1: Beginner — Foundations of Indian Equities &amp; Financial Statements</strong>
+            <div id="learn-banner-desc" class="muted" style="margin-top:2px;">Master market cap tiers, Income Statement vs Balance Sheet vs Cash Flow, EPS, Book Value, and governance basics.</div>
+          </div>
+          <button id="learn-next-track-btn" class="btn btn-primary btn-sm">Next Level: Intermediate →</button>
+        </div>
+      </section>
+
+      <section id="learn-modules-grid" class="learn-grid"></section>
+    </div>
       </main>
     </div>
   </div>
@@ -1592,6 +1722,6 @@
     </div>
   </aside>
 
-  <script src="app.js?v=16"></script>
+  <script src="app.js?v=20"></script>
 </body>
 </html>

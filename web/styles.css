@@ -131,7 +131,7 @@ body {
 .btn-primary:hover { filter: brightness(1.08); }
 .btn-secondary { background: var(--surface-2); color: var(--text); }
 .btn-ghost { background: transparent; color: var(--text-muted); }
-.btn-sm { padding: 3px 6px; font-size: 11px; white-space: nowrap; }
+.btn-sm { padding: 3px 5px; font-size: 10.5px; white-space: nowrap; }
 .btn-lg { padding: 10px 18px; font-size: 14px; }
 
 /* Banner */
@@ -366,7 +366,7 @@ tbody td.num { text-align: right; }
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
 }
 .tabs-left {
-  display: flex; gap: 3px; flex-wrap: wrap; align-items: center;
+  display: flex; gap: 2px; flex-wrap: wrap; align-items: center;
 }
 .workspace-layout {
   display: grid;
@@ -436,10 +436,10 @@ html[data-theme="light"] .num-field input[type="date"] { color-scheme: light; }
   background: var(--surface-2); border: 1px solid var(--border); font-size: 11px;
 }
 .main-tab {
-  display: inline-flex; align-items: center; gap: 3px;
-  padding: 4px 5.5px; border-radius: 8px;
+  display: inline-flex; align-items: center; gap: 2.5px;
+  padding: 4px 5px; border-radius: 7px;
   border: 1px solid var(--border); background: var(--surface-2);
-  color: var(--text-muted); font-size: 10.6px; font-weight: 700;
+  color: var(--text-muted); font-size: 10.2px; font-weight: 700;
   cursor: pointer; transition: 0.15s ease; white-space: nowrap;
 }
 .main-tab:hover { border-color: var(--accent); color: var(--text); }
@@ -533,8 +533,28 @@ html[data-theme="light"] .num-field input[type="date"] { color-scheme: light; }
 .pillar-chip { background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 6px 8px; font-size: 11px; }
 .pillar-chip strong { display: block; font-size: 13px; margin-top: 2px; }
 
-/* Watchlist Alerts & FII/DII & Pledge & Unpledge & News & Events */
-#view-alerts, #view-fii, #view-pledge, #view-unpledge, #view-news, #view-events { display: flex; flex-direction: column; gap: 14px; }
+/* Watchlist Alerts & FII/DII & Pledge & Unpledge & News & Events & Study */
+#view-alerts, #view-fii, #view-pledge, #view-unpledge, #view-news, #view-events, #view-learn { display: flex; flex-direction: column; gap: 14px; }
+.learn-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+@media (max-width: 1040px) { .learn-grid { grid-template-columns: 1fr; } }
+.learn-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  padding: 15px 16px; display: flex; flex-direction: column; gap: 9px; transition: border-color 0.15s;
+}
+.learn-card:hover { border-color: var(--accent); }
+.learn-card.studied { border-left: 3px solid var(--green); }
+.learn-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.learn-title { margin: 0; font-size: 14.5px; font-weight: 800; color: var(--text); }
+.learn-concept { margin: 0; font-size: 12.5px; color: var(--text-muted); line-height: 1.5; }
+.learn-box {
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; font-size: 12px; line-height: 1.45;
+}
+.learn-box strong { color: var(--text); }
+.learn-box.learn-warn { border-left: 3px solid var(--amber); }
+.learn-box.learn-good { border-left: 3px solid var(--green); }
+.learn-box.learn-life { border-left: 3px solid var(--accent); background: rgba(59, 130, 246, 0.08); }
+.learn-card-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: auto; padding-top: 4px; flex-wrap: wrap; }
 #events-table th, #events-table td { padding: 7px 7px; font-size: 11.5px; }
 #events-table th.sticky-col, #events-table td.sticky-col { min-width: 170px; max-width: 180px; width: 180px; overflow: hidden; }
 .ev-co-title { font-weight: 700; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 162px; }
