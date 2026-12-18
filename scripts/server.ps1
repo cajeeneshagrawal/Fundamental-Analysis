@@ -603,6 +603,26 @@ try {
                 $res = Sync-LivePrices
                 Send-Json -Context $ctx -StatusCode 200 -Obj $res
             }
+            elseif ($path -eq "/api/alerts") {
+                $alertsPath = Join-Path $DataDir "alerts.json"
+                if ($req.HttpMethod -eq "GET") {
+                    $rawArr = if (Test-Path $alertsPath) { ([System.IO.File]::ReadAllText($alertsPath, [System.Text.Encoding]::UTF8)).Trim() } else { "[]" }
+                    if ([string]::IsNullOrWhiteSpace($rawArr) -or -not $rawArr.StartsWith("[")) { $rawArr = "[]" }
+                    $bytes = [System.Text.Encoding]::UTF8.GetBytes("{`"ok`":true,`"alerts`":$rawArr}")
+                    Send-Response -Context $ctx -StatusCode 200 -ContentType "application/json; charset=utf-8" -Bytes $bytes
+                } elseif ($req.HttpMethod -eq "POST") {
+                    $sr = New-Object System.IO.StreamReader($req.InputStream, [System.Text.Encoding]::UTF8)
+                    $body = $sr.ReadToEnd()
+                    $parsed = $script:JS.DeserializeObject($body)
+                    $arr = if ($parsed -and $parsed.ContainsKey("alerts")) { $parsed["alerts"] } else { @() }
+                    $jsonOut = if ($null -eq $arr -or $arr.Count -eq 0) { "[]" } else { $script:JS.Serialize($arr) }
+                    if (-not $jsonOut.StartsWith("[")) { throw "Invalid alerts payload" }
+                    [System.IO.File]::WriteAllText($alertsPath, $jsonOut, [System.Text.Encoding]::UTF8)
+                    Send-Json -Context $ctx -StatusCode 200 -Obj @{ ok = $true; count = $arr.Count }
+                } else {
+                    Send-Json -Context $ctx -StatusCode 405 -Obj @{ error = "Method not allowed" }
+                }
+            }
             elseif ($path -eq "/api/company-detail") {
                 $qs = [System.Web.HttpUtility]::ParseQueryString($req.Url.Query)
                 $sym = $qs["symbol"]
