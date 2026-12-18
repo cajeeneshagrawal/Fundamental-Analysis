@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>India NSE &amp; BSE Equity Fundamentals Dashboard</title>
-  <link rel="stylesheet" href="styles.css?v=6" />
+  <link rel="stylesheet" href="styles.css?v=7" />
 </head>
 <body>
   <div class="app-shell">
@@ -108,10 +108,12 @@
               <div class="num-field"><label>Min FCF (Cr)</label><input id="f-fcf-min" type="number" step="any" placeholder="0" /></div>
             </div>
 
-            <div class="sidebar-label" style="margin-top:12px;">Promoter Ownership</div>
+            <div class="sidebar-label" style="margin-top:12px;">Promoter &amp; Institutional</div>
             <div class="num-grid">
               <div class="num-field"><label>Min Promoter %</label><input id="f-prom-min" type="number" step="any" placeholder="50" /></div>
               <div class="num-field"><label>Max Pledged %</label><input id="f-pledge-max" type="number" step="any" placeholder="0" /></div>
+              <div class="num-field"><label>Min FII %</label><input id="f-fii-min" type="number" step="any" placeholder="10" /></div>
+              <div class="num-field"><label>Min DII %</label><input id="f-dii-min" type="number" step="any" placeholder="5" /></div>
             </div>
           </div>
         </div>
@@ -195,6 +197,13 @@
                   <div class="num-field"><label>Max ₹</label><input id="s-price-max" type="number" step="any" placeholder="2000" /></div>
                 </div>
               </div>
+              <div class="field">
+                <label>Institutional Holding (%)</label>
+                <div class="num-grid">
+                  <div class="num-field"><label>Min FII %</label><input id="s-fii-min" type="number" step="any" placeholder="5" /></div>
+                  <div class="num-field"><label>Min DII %</label><input id="s-dii-min" type="number" step="any" placeholder="5" /></div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -202,6 +211,70 @@
             <button id="btn-export-signals" class="btn btn-secondary" style="width:100%;justify-content:center;">
               ⬇ Export Signals CSV
             </button>
+          </div>
+        </div>
+
+        <!-- Watchlist Alerts Filters & Creator -->
+        <div id="sidebar-alerts" class="hidden">
+          <div class="sidebar-head">
+            <div>
+              <h3>Watchlist Alerts</h3>
+              <span class="muted">Price &amp; fundamental triggers</span>
+            </div>
+            <button id="btn-clear-alerts" class="btn btn-ghost btn-sm" title="Remove triggered alerts">✓ Clear Hit</button>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-label">Create Alert Rule</div>
+            <div class="sidebar-stack">
+              <div class="field">
+                <label for="a-symbol">Stock Symbol</label>
+                <input id="a-symbol" type="text" list="symbol-datalist" placeholder="RELIANCE, ITC, BEL..." autocomplete="off" />
+                <datalist id="symbol-datalist"></datalist>
+              </div>
+              <div class="field">
+                <label for="a-rule">Trigger Condition</label>
+                <select id="a-rule">
+                  <option value="price_lte">Live Price ≤ ₹ (Buy Dip)</option>
+                  <option value="price_gte">Live Price ≥ ₹ (Breakout)</option>
+                  <option value="change_gte">1D Change ≥ % (Surge)</option>
+                  <option value="change_lte">1D Change ≤ % (Drop)</option>
+                  <option value="pe_lte">P/E Ratio ≤ (Valuation)</option>
+                  <option value="roce_gte">ROCE ≥ % (Quality)</option>
+                  <option value="roe_gte">ROE ≥ %</option>
+                  <option value="fii_gte">FII Holding ≥ % (Inst.)</option>
+                  <option value="pledge_gte">Promoter Pledge ≥ % (Risk)</option>
+                  <option value="signal_buy">Signal = Buy / Strong Buy</option>
+                  <option value="signal_sell">Signal = Reduce / Strong Sell</option>
+                </select>
+              </div>
+              <div class="field" id="a-threshold-wrap">
+                <label for="a-threshold">Target Value</label>
+                <input id="a-threshold" type="number" step="any" placeholder="e.g. 300" />
+              </div>
+              <div class="field">
+                <label for="a-note">Note (Optional)</label>
+                <input id="a-note" type="text" placeholder="Accumulate / Risk monitor..." />
+              </div>
+              <button id="btn-add-alert" class="btn btn-primary" style="width:100%;justify-content:center;">+ Add Alert Rule</button>
+              <div id="a-form-feedback" class="muted" style="min-height:14px;"></div>
+            </div>
+          </div>
+
+          <div class="sidebar-group">
+            <div class="sidebar-label">Alert View &amp; Tools</div>
+            <div class="sidebar-stack">
+              <div class="field">
+                <label for="a-filter">Filter Status</label>
+                <select id="a-filter">
+                  <option value="ALL">All Watchlist Rules</option>
+                  <option value="TRIGGERED">Triggered Only</option>
+                  <option value="WATCHING">Watching (Pending)</option>
+                </select>
+              </div>
+              <button id="btn-enable-notify" class="btn btn-secondary" style="width:100%;justify-content:center;">🔔 Browser Notify: Off</button>
+              <button id="btn-sample-alerts" class="btn btn-ghost btn-sm" style="width:100%;justify-content:center;">★ Add 3 Quick Examples</button>
+            </div>
           </div>
         </div>
 
@@ -227,12 +300,16 @@
               ☰ Filters
             </button>
             <button id="nav-tab-screener" class="main-tab active" data-view="screener">
-              📊 Market Screener
+              📊 Screener
             </button>
             <button id="nav-tab-signals" class="main-tab" data-view="signals">
-              🎯 Buy / Sell Signals
+              🎯 Signals
               <span id="nav-buy-badge" class="tab-badge badge-buy">— Buy</span>
               <span id="nav-sell-badge" class="tab-badge badge-sell">— Sell</span>
+            </button>
+            <button id="nav-tab-alerts" class="main-tab" data-view="alerts">
+              🔔 Alerts
+              <span id="nav-alert-badge" class="tab-badge">0</span>
             </button>
           </div>
           <div class="header-actions">
@@ -368,6 +445,8 @@
               <th data-sort="freeCashFlowCr" class="num">FCF (Cr)</th>
               <th data-sort="promoterHoldingPct" class="num">Prom %</th>
               <th data-sort="promoterPledgedOfHoldingPct" class="num">Pledged %</th>
+              <th data-sort="fiiHoldingPct" class="num">FII %</th>
+              <th data-sort="diiHoldingPct" class="num">DII %</th>
             </tr>
           </thead>
           <tbody id="table-body"></tbody>
@@ -475,6 +554,8 @@
                 <th data-sig-sort="debtToEquity" class="num">D/E</th>
                 <th data-sig-sort="freeCashFlowCr" class="num">FCF (Cr)</th>
                 <th data-sig-sort="promoterPledgedOfHoldingPct" class="num">Pledged %</th>
+                <th data-sig-sort="fiiHoldingPct" class="num">FII %</th>
+                <th data-sig-sort="diiHoldingPct" class="num">DII %</th>
                 <th>Key Fundamental Drivers &amp; Risk Flags</th>
               </tr>
             </thead>
@@ -483,6 +564,79 @@
       </div>
     </section>
   </div>
+
+    <!-- Price & Fundamental Watchlist Alerts View -->
+    <div id="view-alerts" class="hidden">
+      <section class="panel signal-banner">
+        <div>
+          <h3>Live Price &amp; Fundamental Watchlist Alerts</h3>
+          <p class="muted">
+            Monitor target entry prices, breakout surges, ROCE/ROE quality thresholds, P/E valuation ceilings, FII accumulation, promoter pledge spikes, and 5-pillar signal flips across all 5,935 NSE &amp; BSE equities. Rules evaluate live whenever data loads or <strong>⚡ Live Prices</strong> syncs.
+          </p>
+        </div>
+      </section>
+
+      <section class="kpi-grid alert-kpis">
+        <div class="kpi-card">
+          <div class="kpi-title">Total Watchlist Rules</div>
+          <div class="kpi-value" id="alert-kpi-total">0</div>
+          <div class="kpi-sub">Saved to alerts.json</div>
+        </div>
+        <div class="kpi-card kpi-warn">
+          <div class="kpi-title">Triggered Now</div>
+          <div class="kpi-value" id="alert-kpi-triggered">0</div>
+          <div class="kpi-sub">Conditions currently met</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Watching / Pending</div>
+          <div class="kpi-value" id="alert-kpi-watching">0</div>
+          <div class="kpi-sub">Monitoring live quotes</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Price vs Fundamental</div>
+          <div class="kpi-value" id="alert-kpi-split">0 / 0</div>
+          <div class="kpi-sub">Intraday price / ratio &amp; signal rules</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="chart-header" style="margin-bottom:10px;">
+          <h3>🔔 Currently Triggered Alerts</h3>
+          <span class="chart-hint">Click any card to open company financials</span>
+        </div>
+        <div id="alerts-triggered-list" class="alerts-grid"></div>
+      </section>
+
+      <section class="panel table-panel">
+        <div class="table-toolbar">
+          <div>
+            <h3>Watchlist Alert Rules</h3>
+            <span id="alerts-range-info" class="table-sub">0 alert rules configured</span>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table id="alerts-table">
+            <thead>
+              <tr>
+                <th class="sticky-col">Company</th>
+                <th>Exch</th>
+                <th>Alert Rule &amp; Target</th>
+                <th class="num">Current Value</th>
+                <th class="num">Distance</th>
+                <th class="num">Live Price</th>
+                <th class="num">1D %</th>
+                <th class="num">FII % / ROCE %</th>
+                <th>Signal</th>
+                <th>Status</th>
+                <th>Note</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="alerts-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
       </main>
     </div>
   </div>
@@ -553,6 +707,6 @@
     </div>
   </aside>
 
-  <script src="app.js?v=6"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

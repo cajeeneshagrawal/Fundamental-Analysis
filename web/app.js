@@ -18,6 +18,8 @@
     sigSortDir: "desc",
     sigPage: 1,
     sigPageSize: 50,
+    alerts: [],
+    alertNotify: false,
     activeCompany: null,
     activeDetail: null,
     activeStmtTab: "profitLoss"
@@ -124,6 +126,20 @@
       });
       if (sorted.includes(current)) sel.value = current;
     });
+  }
+
+  function populateSymbolDatalist() {
+    const dl = $("symbol-datalist");
+    if (!dl) return;
+    const seen = new Set();
+    const opts = [];
+    for (const c of state.all) {
+      const sym = (c.primarySymbol || "").trim();
+      if (!sym || seen.has(sym)) continue;
+      seen.add(sym);
+      opts.push(`<option value="${escapeHtml(sym)}">${escapeHtml(c.name || sym)}</option>`);
+    }
+    dl.innerHTML = opts.join("");
   }
 
   function scoreBand(val, bands) {
@@ -335,6 +351,8 @@
     const mcapTier = $("s-mcap").value;
     const sPriceMin = readNumericInput("s-price-min");
     const sPriceMax = readNumericInput("s-price-max");
+    const sFiiMin = readNumericInput("s-fii-min");
+    const sDiiMin = readNumericInput("s-dii-min");
 
     const universe = state.signalsAll.filter((c) => {
       if (q) {
@@ -354,6 +372,8 @@
       if (mcapTier === "SMALL" && (mc == null || mc < 500 || mc > 5000)) return false;
       if (sPriceMin != null && (c.price == null || c.price < sPriceMin)) return false;
       if (sPriceMax != null && (c.price == null || c.price > sPriceMax)) return false;
+      if (sFiiMin != null && (c.fiiHoldingPct == null || c.fiiHoldingPct < sFiiMin)) return false;
+      if (sDiiMin != null && (c.diiHoldingPct == null || c.diiHoldingPct < sDiiMin)) return false;
 
       return true;
     });
@@ -496,6 +516,8 @@
         <td class="num">${fmtNum(c.debtToEquity, 2)}</td>
         <td class="num ${colorClass(c.freeCashFlowCr)}">${c.freeCashFlowCr != null ? fmtInt(c.freeCashFlowCr) : "—"}</td>
         <td class="num ${pledgeCls}">${fmtPct(pledgeVal)}</td>
+        <td class="num">${fmtPct(c.fiiHoldingPct)}</td>
+        <td class="num">${fmtPct(c.diiHoldingPct)}</td>
         <td><div class="reason-tags">${(c.signalDrivers || []).map((d) => `<span class="reason-tag reason-${d.type}">${escapeHtml(d.text)}</span>`).join("")}</div></td>
       </tr>`;
     }).join("");
@@ -513,7 +535,7 @@
     const cols = [
       "primarySymbol", "name", "signalLabel", "signalScore", "exchange", "nseSymbol", "bseCode", "sector",
       "marketCapCr", "price", "peRatio", "pbRatio", "roce", "roe", "revenueGrowth1Y", "netProfitGrowth1Y",
-      "opmEbitdaPct", "debtToEquity", "freeCashFlowCr", "promoterHoldingPct", "promoterPledgedOfHoldingPct", "drivers"
+      "opmEbitdaPct", "debtToEquity", "freeCashFlowCr", "promoterHoldingPct", "promoterPledgedOfHoldingPct", "fiiHoldingPct", "diiHoldingPct", "drivers"
     ];
     const esc = (v) => {
       if (v == null) return "";
@@ -539,17 +561,20 @@
     state.activeView = view;
     $("view-screener").classList.toggle("hidden", view !== "screener");
     $("view-signals").classList.toggle("hidden", view !== "signals");
+    if ($("view-alerts")) $("view-alerts").classList.toggle("hidden", view !== "alerts");
     $("sidebar-screener").classList.toggle("hidden", view !== "screener");
     $("sidebar-signals").classList.toggle("hidden", view !== "signals");
+    if ($("sidebar-alerts")) $("sidebar-alerts").classList.toggle("hidden", view !== "alerts");
     $("nav-tab-screener").classList.toggle("active", view === "screener");
     $("nav-tab-signals").classList.toggle("active", view === "signals");
+    if ($("nav-tab-alerts")) $("nav-tab-alerts").classList.toggle("active", view === "alerts");
     if (window.location.hash !== "#" + view) {
       history.replaceState(null, "", "#" + view);
     }
   }
 
   function updateFilterCounter() {
-    const ids = ["f-price-min","f-price-max","f-eps-min","f-rev-min","f-pat-min","f-roe-min","f-roce-min","f-de-max","f-opm-min","f-pe-min","f-pe-max","f-pb-max","f-fcf-min","f-prom-min","f-pledge-max"];
+    const ids = ["f-price-min","f-price-max","f-eps-min","f-rev-min","f-pat-min","f-roe-min","f-roce-min","f-de-max","f-opm-min","f-pe-min","f-pe-max","f-pb-max","f-fcf-min","f-prom-min","f-pledge-max","f-fii-min","f-dii-min"];
     let cnt = 0;
     if ($("f-search").value.trim()) cnt++;
     if ($("f-exchange").value !== "ALL") cnt++;
@@ -586,6 +611,8 @@
     const promMin = readNumericInput("f-prom-min");
     const pledgeMax = readNumericInput("f-pledge-max");
     const pledgeMin = state.activePreset === "pledgeRisk" ? 5 : null;
+    const fiiMin = readNumericInput("f-fii-min");
+    const diiMin = readNumericInput("f-dii-min");
 
     state.filtered = state.all.filter((c) => {
       if (q) {
@@ -624,6 +651,8 @@
       if (promMin != null && (c.promoterHoldingPct == null || c.promoterHoldingPct < promMin)) return false;
       if (pledgeMax != null && (c.promoterPledgedOfHoldingPct == null || c.promoterPledgedOfHoldingPct > pledgeMax)) return false;
       if (pledgeMin != null && (c.promoterPledgedOfHoldingPct == null || c.promoterPledgedOfHoldingPct < pledgeMin)) return false;
+      if (fiiMin != null && (c.fiiHoldingPct == null || c.fiiHoldingPct < fiiMin)) return false;
+      if (diiMin != null && (c.diiHoldingPct == null || c.diiHoldingPct < diiMin)) return false;
 
       return true;
     });
@@ -906,6 +935,8 @@
         <td class="num ${fcfCls}">${c.freeCashFlowCr != null ? fmtInt(c.freeCashFlowCr) : "—"}</td>
         <td class="num">${fmtPct(c.promoterHoldingPct)}</td>
         <td class="num ${pledgeCls}">${fmtPct(pledgeVal)}</td>
+        <td class="num">${fmtPct(c.fiiHoldingPct)}</td>
+        <td class="num">${fmtPct(c.diiHoldingPct)}</td>
       </tr>`;
     }).join("");
 
@@ -999,7 +1030,19 @@
     if (c.bseCode) links.push(`<a class="btn btn-sm btn-secondary" target="_blank" rel="noopener" href="https://www.bseindia.com/stock-share-price/x/x/${encodeURIComponent(c.bseCode)}/">BSE Page ↗</a>`);
     links.push(`<a class="btn btn-sm btn-secondary" target="_blank" rel="noopener" href="https://www.screener.in/company/${encodeURIComponent(c.nseSymbol || c.bseCode || c.primarySymbol)}/">Screener.in ↗</a>`);
     if (c.tickertapeSlug) links.push(`<a class="btn btn-sm btn-secondary" target="_blank" rel="noopener" href="https://www.tickertape.in${escapeHtml(c.tickertapeSlug)}">Tickertape ↗</a>`);
+    links.push(`<button type="button" id="btn-drawer-alert" class="btn btn-sm btn-primary">+ Alert</button>`);
     $("drawer-links").innerHTML = links.join("");
+    if ($("btn-drawer-alert")) {
+      $("btn-drawer-alert").addEventListener("click", () => {
+        closeDrawer();
+        switchView("alerts");
+        $("a-symbol").value = c.primarySymbol || "";
+        if (c.price != null) $("a-threshold").value = c.price;
+        $("a-rule").value = "price_lte";
+        updateAlertThresholdState();
+        $("a-threshold").focus();
+      });
+    }
 
     if (c.signalScore != null && c.signalPillars) {
       const p = c.signalPillars;
@@ -1121,7 +1164,7 @@
       "primarySymbol", "name", "isin", "exchange", "nseSymbol", "bseCode", "sector", "industry",
       "price", "changePct", "marketCapCr", "eps", "revenueGrowth1Y", "netProfitGrowth1Y",
       "roe", "roce", "debtToEquity", "opmEbitdaPct", "peRatio", "pbRatio", "freeCashFlowCr",
-      "promoterHoldingPct", "promoterPledgedOfHoldingPct", "promoterPledgedTotalPct"
+      "promoterHoldingPct", "promoterPledgedOfHoldingPct", "promoterPledgedTotalPct", "fiiHoldingPct", "diiHoldingPct"
     ];
     const esc = (v) => {
       if (v == null) return "";
@@ -1186,10 +1229,13 @@
       state.all = (data.companies || []).filter(Boolean);
       state.metadata = data.metadata;
       populateSectorDropdown();
+      populateSymbolDatalist();
       renderMetadata();
       applyFilters();
       computeAllSignals();
-      $("sync-status").textContent = `Live · ${fmtInt(state.all.length)} Companies`;
+      await loadAlerts();
+      evaluateAllAlerts(false);
+      $("sync-status").textContent = `Live · ${fmtInt(state.all.length)}`;
       $("sync-status").className = "sync-pill ok";
       checkScheduleStatus();
     } catch (err) {
@@ -1238,6 +1284,7 @@
       const info = await res.json();
       if (!res.ok || info.ok === false) throw new Error(info.error || "Live price sync failed");
       await loadDataset();
+      evaluateAllAlerts(true);
       $("sync-status").textContent = `Live Prices · ${fmtInt(info.updatedCount)} updated`;
       $("sync-status").className = "sync-pill ok";
     } catch (err) {
@@ -1259,6 +1306,7 @@
       const res = await fetch("/api/refresh", { method: "POST" });
       if (!res.ok) throw new Error("Refresh failed");
       await loadDataset();
+      evaluateAllAlerts(true);
     } catch (err) {
       $("sync-status").textContent = "Refresh failed — check console";
       $("sync-status").className = "sync-pill error";
@@ -1266,6 +1314,276 @@
       btn.disabled = false;
       if (bootBtn) bootBtn.disabled = false;
     }
+  }
+
+  const ALERT_RULES = {
+    price_lte:   { label: "Live Price ≤",        field: "price",                       cmp: "lte", kind: "price",       unit: "₹" },
+    price_gte:   { label: "Live Price ≥",        field: "price",                       cmp: "gte", kind: "price",       unit: "₹" },
+    change_gte:  { label: "1D Change ≥",         field: "changePct",                   cmp: "gte", kind: "price",       unit: "%" },
+    change_lte:  { label: "1D Change ≤",         field: "changePct",                   cmp: "lte", kind: "price",       unit: "%" },
+    pe_lte:      { label: "P/E Ratio ≤",         field: "peRatio",                     cmp: "lte", kind: "fundamental", unit: "x" },
+    roce_gte:    { label: "ROCE ≥",              field: "roce",                        cmp: "gte", kind: "fundamental", unit: "%" },
+    roe_gte:     { label: "ROE ≥",               field: "roe",                         cmp: "gte", kind: "fundamental", unit: "%" },
+    fii_gte:     { label: "FII Holding ≥",       field: "fiiHoldingPct",               cmp: "gte", kind: "fundamental", unit: "%" },
+    pledge_gte:  { label: "Promoter Pledge ≥",   field: "promoterPledgedOfHoldingPct", cmp: "gte", kind: "fundamental", unit: "%" },
+    signal_buy:  { label: "Signal = Buy / Strong Buy",     field: "signalLabel",         cmp: "buy", kind: "fundamental", unit: "" },
+    signal_sell: { label: "Signal = Reduce / Strong Sell", field: "signalLabel",         cmp: "sell",kind: "fundamental", unit: "" }
+  };
+
+  function findCompanyByQuery(q) {
+    const u = (q || "").trim().toUpperCase();
+    if (!u) return null;
+    return state.all.find((c) =>
+      (c.primarySymbol && c.primarySymbol.toUpperCase() === u) ||
+      (c.nseSymbol && c.nseSymbol.toUpperCase() === u) ||
+      (c.bseSymbol && c.bseSymbol.toUpperCase() === u) ||
+      (c.bseCode && c.bseCode.toUpperCase() === u)
+    ) || state.all.find((c) => (c.name || "").toUpperCase().includes(u)) || null;
+  }
+
+  function formatAlertVal(val, unit) {
+    if (val == null || Number.isNaN(Number(val))) return "—";
+    if (unit === "₹") return `₹${fmtNum(val, 2)}`;
+    if (unit === "%") return `${Number(val).toFixed(2)}%`;
+    return fmtNum(val, 2);
+  }
+
+  function evaluateAlert(a) {
+    const meta = ALERT_RULES[a.rule] || ALERT_RULES.price_lte;
+    const co = findCompanyByQuery(a.symbol);
+    const thr = a.threshold != null && a.threshold !== "" ? Number(a.threshold) : null;
+    if (!co) {
+      return { meta, co: null, triggered: false, curText: "Ticker missing", distText: "—", targetText: meta.cmp === "buy" || meta.cmp === "sell" ? meta.label : `${meta.label} ${formatAlertVal(thr, meta.unit)}` };
+    }
+
+    const enabled = a.enabled !== false;
+    let triggered = false;
+    let curText = "—";
+    let distText = "—";
+    let targetText = meta.label;
+
+    if (meta.cmp === "buy" || meta.cmp === "sell") {
+      curText = co.signalLabel ? `${co.signalLabel} (${co.signalScore}/100)` : "Unrated";
+      if (enabled && co.signalLabel) {
+        triggered = meta.cmp === "buy"
+          ? (co.signalLabel === "STRONG BUY" || co.signalLabel === "BUY")
+          : (co.signalLabel === "STRONG SELL" || co.signalLabel === "REDUCE");
+      }
+      distText = triggered ? "MATCHED" : "Waiting";
+    } else {
+      const cur = co[meta.field];
+      curText = formatAlertVal(cur, meta.unit);
+      targetText = `${meta.label} ${formatAlertVal(thr, meta.unit)}`;
+      if (enabled && cur != null && thr != null && Number.isFinite(thr)) {
+        triggered = meta.cmp === "lte" ? cur <= thr : cur >= thr;
+        if (triggered) {
+          distText = "TRIGGERED";
+        } else if (thr !== 0) {
+          const gap = ((cur - thr) / Math.abs(thr)) * 100;
+          distText = `${gap > 0 ? "+" : ""}${gap.toFixed(1)}%`;
+        }
+      }
+    }
+    return { meta, co, triggered, curText, distText, targetText };
+  }
+
+  async function loadAlerts() {
+    try {
+      const res = await fetch("/api/alerts");
+      if (!res.ok) return;
+      const data = await res.json();
+      state.alerts = Array.isArray(data.alerts) ? data.alerts : [];
+    } catch (_) {
+      state.alerts = [];
+    }
+  }
+
+  async function saveAlerts() {
+    try {
+      await fetch("/api/alerts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ alerts: state.alerts })
+      });
+    } catch (_) { }
+  }
+
+  function evaluateAllAlerts(sendDesktopNotice = false) {
+    const evals = state.alerts.map((a) => ({ alert: a, res: evaluateAlert(a) }));
+    const triggered = evals.filter((x) => x.alert.enabled !== false && x.res.triggered);
+    const activeCount = state.alerts.filter((a) => a.enabled !== false).length;
+    const watching = activeCount - triggered.length;
+    const priceCnt = evals.filter((x) => x.res.meta.kind === "price").length;
+    const fundCnt = evals.length - priceCnt;
+
+    const badge = $("nav-alert-badge");
+    if (badge) {
+      badge.textContent = triggered.length > 0 ? `${triggered.length} Hit` : String(state.alerts.length);
+      badge.className = `tab-badge ${triggered.length > 0 ? "badge-trig" : (state.alerts.length ? "badge-watch" : "")}`;
+    }
+
+    if ($("alert-kpi-total")) $("alert-kpi-total").textContent = fmtInt(state.alerts.length);
+    if ($("alert-kpi-triggered")) $("alert-kpi-triggered").textContent = fmtInt(triggered.length);
+    if ($("alert-kpi-watching")) $("alert-kpi-watching").textContent = fmtInt(Math.max(0, watching));
+    if ($("alert-kpi-split")) $("alert-kpi-split").textContent = `${priceCnt} / ${fundCnt}`;
+
+    if (sendDesktopNotice && state.alertNotify && triggered.length && "Notification" in window && Notification.permission === "granted") {
+      const topHit = triggered[0];
+      new Notification(`Alert Triggered: ${topHit.alert.symbol}`, {
+        body: `${topHit.res.targetText} (Current: ${topHit.res.curText})${triggered.length > 1 ? ` +${triggered.length - 1} more` : ""}`
+      });
+    }
+
+    renderAlertsView(evals, triggered);
+  }
+
+  function renderAlertsView(evals, triggered) {
+    const trigEl = $("alerts-triggered-list");
+    const tbody = $("alerts-table-body");
+    if (!trigEl || !tbody) return;
+
+    if (!triggered.length) {
+      trigEl.innerHTML = `<div class="muted">${state.alerts.length ? "No alert conditions are currently triggered. Rules will trigger live on price updates." : "No watchlist alerts configured yet — add a stock rule in the left sidebar or click + Alert inside any company drawer."}</div>`;
+    } else {
+      trigEl.innerHTML = triggered.map(({ alert, res }) => {
+        const c = res.co;
+        return `
+          <div class="alert-card" data-id="${escapeHtml(c ? c.id : "")}">
+            <div class="alert-card-head">
+              <div><strong>${escapeHtml(alert.symbol)}</strong> <span class="muted">${escapeHtml(c ? c.name : "")}</span></div>
+              <span class="alert-pill alert-pill-hit">TRIGGERED</span>
+            </div>
+            <div style="font-size:12px;"><strong>${escapeHtml(res.targetText)}</strong> · Live: <strong>${escapeHtml(res.curText)}</strong></div>
+            <div class="muted">${c ? `Price ${c.price != null ? "₹" + fmtNum(c.price, 2) : "—"} · ROCE ${fmtPct(c.roce)} · FII ${fmtPct(c.fiiHoldingPct)}` : ""}${alert.note ? " · " + escapeHtml(alert.note) : ""}</div>
+          </div>`;
+      }).join("");
+      trigEl.querySelectorAll(".alert-card[data-id]").forEach((card) => {
+        card.addEventListener("click", () => {
+          const co = state.all.find((x) => x.id === card.getAttribute("data-id"));
+          if (co) openCompanyDrawer(co);
+        });
+      });
+    }
+
+    const filterMode = $("a-filter") ? $("a-filter").value : "ALL";
+    const rowsToShow = evals.filter(({ alert, res }) => {
+      if (filterMode === "TRIGGERED") return alert.enabled !== false && res.triggered;
+      if (filterMode === "WATCHING") return alert.enabled !== false && !res.triggered;
+      return true;
+    });
+
+    if ($("alerts-range-info")) {
+      $("alerts-range-info").textContent = `Showing ${rowsToShow.length} of ${state.alerts.length} watchlist alert rule${state.alerts.length === 1 ? "" : "s"}`;
+    }
+
+    if (!rowsToShow.length) {
+      tbody.innerHTML = `<tr><td colspan="12" class="muted" style="text-align:center;padding:18px;">No alert rules match the current filter.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = rowsToShow.map(({ alert, res }) => {
+      const c = res.co;
+      const paused = alert.enabled === false;
+      const statusHtml = paused
+        ? '<span class="alert-pill alert-pill-paused">PAUSED</span>'
+        : (res.triggered ? '<span class="alert-pill alert-pill-hit">TRIGGERED</span>' : '<span class="alert-pill alert-pill-watch">WATCHING</span>');
+      return `<tr data-id="${escapeHtml(c ? c.id : "")}">
+        <td class="sticky-col">
+          <div class="co-sym">${escapeHtml(alert.symbol)}</div>
+          <div class="co-name">${escapeHtml(c ? c.name : "Not matched")}</div>
+        </td>
+        <td>${c ? exchangeBadge(c.exchange) : "—"}</td>
+        <td><strong>${escapeHtml(res.targetText)}</strong></td>
+        <td class="num"><strong>${escapeHtml(res.curText)}</strong></td>
+        <td class="num ${res.triggered ? "warn" : ""}">${escapeHtml(res.distText)}</td>
+        <td class="num">${c && c.price != null ? "₹" + fmtNum(c.price, 2) : "—"}</td>
+        <td class="num ${c ? colorClass(c.changePct) : ""}">${c && c.changePct != null ? (c.changePct > 0 ? "+" : "") + c.changePct.toFixed(2) + "%" : "—"}</td>
+        <td class="num">${c ? `${fmtPct(c.fiiHoldingPct)} / ${fmtPct(c.roce)}` : "—"}</td>
+        <td>${c && c.signalLabel ? signalBadgeHtml(c.signalLabel) : "—"}</td>
+        <td>${statusHtml}</td>
+        <td>${escapeHtml(alert.note || "—")}</td>
+        <td>
+          <div class="alert-actions">
+            <button type="button" class="btn btn-secondary btn-sm btn-alert-toggle" data-aid="${escapeHtml(alert.id)}">${paused ? "Resume" : "Pause"}</button>
+            <button type="button" class="btn btn-ghost btn-sm btn-alert-del" data-aid="${escapeHtml(alert.id)}" title="Delete alert">✕</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join("");
+
+    tbody.querySelectorAll("tr").forEach((tr) => {
+      tr.addEventListener("click", (e) => {
+        if (e.target.closest("button")) return;
+        const co = state.all.find((x) => x.id === tr.getAttribute("data-id"));
+        if (co) openCompanyDrawer(co);
+      });
+    });
+    tbody.querySelectorAll(".btn-alert-toggle").forEach((b) => {
+      b.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const item = state.alerts.find((x) => x.id === b.getAttribute("data-aid"));
+        if (item) {
+          item.enabled = item.enabled === false;
+          await saveAlerts();
+          evaluateAllAlerts(false);
+        }
+      });
+    });
+    tbody.querySelectorAll(".btn-alert-del").forEach((b) => {
+      b.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const aid = b.getAttribute("data-aid");
+        state.alerts = state.alerts.filter((x) => x.id !== aid);
+        await saveAlerts();
+        evaluateAllAlerts(false);
+      });
+    });
+  }
+
+  function updateAlertThresholdState() {
+    const rule = $("a-rule") ? $("a-rule").value : "price_lte";
+    const needsNum = rule !== "signal_buy" && rule !== "signal_sell";
+    if ($("a-threshold-wrap")) $("a-threshold-wrap").style.opacity = needsNum ? "1" : "0.45";
+    if ($("a-threshold")) $("a-threshold").disabled = !needsNum;
+  }
+
+  async function addAlertFromSidebar() {
+    const symRaw = ($("a-symbol").value || "").trim();
+    const rule = $("a-rule").value;
+    const meta = ALERT_RULES[rule];
+    const thrVal = $("a-threshold").value.trim();
+    const note = ($("a-note").value || "").trim();
+    const fb = $("a-form-feedback");
+
+    const co = findCompanyByQuery(symRaw);
+    if (!co) {
+      fb.textContent = "Enter a valid NSE/BSE symbol or company name.";
+      fb.style.color = "var(--red)";
+      return;
+    }
+    const needsNum = meta.cmp !== "buy" && meta.cmp !== "sell";
+    const num = needsNum ? Number(thrVal) : null;
+    if (needsNum && (thrVal === "" || !Number.isFinite(num))) {
+      fb.textContent = "Enter a valid target numeric threshold.";
+      fb.style.color = "var(--red)";
+      return;
+    }
+
+    state.alerts.unshift({
+      id: "al_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+      symbol: co.primarySymbol || symRaw.toUpperCase(),
+      rule,
+      threshold: num,
+      note,
+      enabled: true,
+      createdAt: new Date().toISOString().slice(0, 19)
+    });
+    await saveAlerts();
+    evaluateAllAlerts(false);
+    $("a-threshold").value = "";
+    $("a-note").value = "";
+    fb.textContent = `Added alert for ${co.primarySymbol}`;
+    fb.style.color = "var(--green)";
   }
 
   function wireEvents() {
@@ -1294,6 +1612,8 @@
       $("f-mcap").value = "ALL";
       $("f-price-min").value = "";
       $("f-price-max").value = "";
+      $("f-fii-min").value = "";
+      $("f-dii-min").value = "";
       applyPreset("all");
     });
 
@@ -1340,13 +1660,14 @@
     // Primary view tabs & Buy/Sell Signals controls
     $("nav-tab-screener").addEventListener("click", () => switchView("screener"));
     $("nav-tab-signals").addEventListener("click", () => switchView("signals"));
+    if ($("nav-tab-alerts")) $("nav-tab-alerts").addEventListener("click", () => switchView("alerts"));
 
     let sigTimer = null;
     $("s-search").addEventListener("input", () => {
       clearTimeout(sigTimer);
       sigTimer = setTimeout(applySignalFilters, 150);
     });
-    ["s-price-min", "s-price-max"].forEach((id) => $(id).addEventListener("input", () => {
+    ["s-price-min", "s-price-max", "s-fii-min", "s-dii-min"].forEach((id) => $(id).addEventListener("input", () => {
       clearTimeout(sigTimer);
       sigTimer = setTimeout(applySignalFilters, 150);
     }));
@@ -1397,12 +1718,50 @@
       $("s-mcap").value = "GT500";
       $("s-price-min").value = "";
       $("s-price-max").value = "";
+      $("s-fii-min").value = "";
+      $("s-dii-min").value = "";
       state.sigSortKey = "signalScore";
       state.sigSortDir = "desc";
       applySignalFilters();
     });
+    if ($("a-rule")) $("a-rule").addEventListener("change", updateAlertThresholdState);
+    if ($("btn-add-alert")) $("btn-add-alert").addEventListener("click", addAlertFromSidebar);
+    if ($("a-filter")) $("a-filter").addEventListener("change", () => evaluateAllAlerts(false));
+    if ($("btn-clear-alerts")) {
+      $("btn-clear-alerts").addEventListener("click", async () => {
+        state.alerts = state.alerts.filter((a) => !(a.enabled !== false && evaluateAlert(a).triggered));
+        await saveAlerts();
+        evaluateAllAlerts(false);
+      });
+    }
+    if ($("btn-enable-notify")) {
+      $("btn-enable-notify").addEventListener("click", async () => {
+        if (!("Notification" in window)) return;
+        const perm = await Notification.requestPermission();
+        state.alertNotify = perm === "granted" ? !state.alertNotify : false;
+        $("btn-enable-notify").textContent = `🔔 Browser Notify: ${state.alertNotify ? "On" : "Off"}`;
+      });
+    }
+    if ($("btn-sample-alerts")) {
+      $("btn-sample-alerts").addEventListener("click", async () => {
+        const samples = [
+          { symbol: "ITC", rule: "roce_gte", threshold: 25, note: "High-ROCE compounder monitor" },
+          { symbol: "RELIANCE", rule: "price_lte", threshold: 1300, note: "Target accumulation level" },
+          { symbol: "BEL", rule: "fii_gte", threshold: 15, note: "Institutional holding threshold" }
+        ];
+        for (const s of samples) {
+          if (!state.alerts.some((a) => a.symbol === s.symbol && a.rule === s.rule)) {
+            state.alerts.push({ id: "al_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6), ...s, enabled: true, createdAt: new Date().toISOString().slice(0, 19) });
+          }
+        }
+        await saveAlerts();
+        evaluateAllAlerts(false);
+      });
+    }
     if (window.location.hash === "#signals") {
       switchView("signals");
+    } else if (window.location.hash === "#alerts") {
+      switchView("alerts");
     }
   }
 

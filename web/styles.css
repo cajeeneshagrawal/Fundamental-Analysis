@@ -530,3 +530,25 @@ tbody td.num { text-align: right; }
 .pillar-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 .pillar-chip { background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 6px 8px; font-size: 11px; }
 .pillar-chip strong { display: block; font-size: 13px; margin-top: 2px; }
+
+/* Watchlist Alerts */
+#view-alerts { display: flex; flex-direction: column; gap: 14px; }
+.alert-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .alert-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.badge-trig { background: rgba(245, 158, 11, 0.22); color: #fbbf24; }
+.badge-watch { background: rgba(59, 130, 246, 0.16); color: #60a5fa; }
+.alerts-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(295px, 1fr)); gap: 10px;
+}
+.alert-card {
+  background: var(--surface-2); border: 1px solid rgba(245, 158, 11, 0.45);
+  border-left: 3px solid #f59e0b; border-radius: 10px; padding: 11px 13px;
+  display: flex; flex-direction: column; gap: 6px; cursor: pointer; transition: border-color 0.15s;
+}
+.alert-card:hover { border-color: var(--accent); }
+.alert-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.alert-pill { padding: 2px 7px; border-radius: 6px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.3px; }
+.alert-pill-hit { background: rgba(245, 158, 11, 0.22); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.5); }
+.alert-pill-watch { background: rgba(148, 163, 184, 0.16); color: var(--text-muted); border: 1px solid var(--border); }
+.alert-pill-paused { background: rgba(100, 116, 139, 0.14); color: #94a3b8; border: 1px dashed var(--border); }
+.alert-actions { display: inline-flex; gap: 5px; }
