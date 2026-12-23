@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-22T09:16:37+05:30",
-  "totalCompanies": 5958,
-  "dualListedCount": 2557,
-  "nseOnlyCount": 718,
-  "bseOnlyCount": 2683,
-  "nseTotalCount": 3275,
-  "bseTotalCount": 5240,
-  "nseBhavCopyDate": "2026-12-21",
-  "bseBhavCopyDate": "2026-12-21",
+  "generatedAt": "2026-12-23T09:17:05+05:30",
+  "totalCompanies": 5951,
+  "dualListedCount": 2561,
+  "nseOnlyCount": 721,
+  "bseOnlyCount": 2669,
+  "nseTotalCount": 3282,
+  "bseTotalCount": 5230,
+  "nseBhavCopyDate": "2026-12-22",
+  "bseBhavCopyDate": "2026-12-22",
   "sources": [
     "NSE India Archives (EQUITY_L.csv & UDiFF BhavCopy)",
     "BSE India (UDiFF Equity BhavCopy)",
@@ -15,5 +15,5 @@
     "TradingView India Market Scanner",
     "Screener.in & Yahoo Finance (on-demand deep dive)"
   ],
-  "log": "NSE EQUITY_L loaded: 2654\nNSE BhavCopy (2026-12-21) loaded: 3147\nBSE BhavCopy (2026-12-21) loaded: 4834\nTradingView NSE loaded: 3250 (matched: 3133)\nTradingView BSE loaded: 4814 (matched: 4471)\nTickertape loaded: 5699, matched: 5422"
+  "log": "NSE EQUITY_L loaded: 2656\nNSE BhavCopy (2026-12-22) loaded: 3143\nBSE BhavCopy (2026-12-22) loaded: 4742\nTradingView NSE loaded: 3255 (matched: 3129)\nTradingView BSE loaded: 4811 (matched: 4390)\nTickertape loaded: 5702, matched: 5423"
 }
